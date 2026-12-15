@@ -48,16 +48,19 @@
 #include "sidbridge.h"
 #include "types.h"
 
-/* The bridge's USB product name. Other ports are never opened: bytes sent
-   to one could do anything to the device behind it. */
-#define PRODUCT "SID bridge"
+/* The USB product names: the bridge, and the clock itself with a SID board.
+   Other ports are never opened: bytes sent to one could do anything to the
+   device behind it. */
+static const char *const products[] = { "SID bridge", "Arcade Scope Clock" };
+#define NUM_PRODUCTS (sizeof(products) / sizeof(products[0]))
 
 static int fd = -1;
 
 #ifdef MACOS_COMPILE
-static int find_port(char *path, size_t len)
+static int find_product(const char *product, char *path, size_t len)
 {
     io_iterator_t ports;
+    CFStringRef wanted;
     io_object_t port;
     int found = 0;
 
@@ -65,14 +68,15 @@ static int find_port(char *path, size_t len)
     if (IOServiceGetMatchingServices(0, IOServiceMatching(kIOSerialBSDServiceValue), &ports) != KERN_SUCCESS) {
         return 0;
     }
-    while (!found && (port = IOIteratorNext(ports))) {
+    wanted = CFStringCreateWithCString(kCFAllocatorDefault, product, kCFStringEncodingUTF8);
+    while (wanted && !found && (port = IOIteratorNext(ports))) {
         CFTypeRef name = IORegistryEntrySearchCFProperty(port, kIOServicePlane,
             CFSTR("USB Product Name"), kCFAllocatorDefault,
             kIORegistryIterateRecursively | kIORegistryIterateParents);
 
         if (name) {
             if (CFGetTypeID(name) == CFStringGetTypeID()
-                && CFStringCompare((CFStringRef)name, CFSTR(PRODUCT), 0) == kCFCompareEqualTo) {
+                && CFStringCompare((CFStringRef)name, wanted, 0) == kCFCompareEqualTo) {
                 CFTypeRef dev = IORegistryEntryCreateCFProperty(port, CFSTR(kIOCalloutDeviceKey), kCFAllocatorDefault, 0);
 
                 if (dev) {
@@ -85,23 +89,33 @@ static int find_port(char *path, size_t len)
         }
         IOObjectRelease(port);
     }
+    if (wanted) {
+        CFRelease(wanted);
+    }
     IOObjectRelease(ports);
     return found;
 }
 #else
 /* udev's links have the product name in theirs, with _ for a space */
-static int find_port(char *path, size_t len)
+static int find_product(const char *product, char *path, size_t len)
 {
     static const char by_id[] = "/dev/serial/by-id";
     DIR *dir = opendir(by_id);
     struct dirent *e;
+    char name[64];
+    size_t i;
     int found = 0;
+
+    for (i = 0; product[i] && i < sizeof(name) - 1; i++) {
+        name[i] = product[i] == ' ' ? '_' : product[i];
+    }
+    name[i] = 0;
 
     if (!dir) {
         return 0;
     }
     while (!found && (e = readdir(dir))) {
-        if (strstr(e->d_name, "SID_bridge")) {
+        if (strstr(e->d_name, name)) {
             int n = snprintf(path, len, "%s/%s", by_id, e->d_name);
 
             found = n > 0 && (size_t)n < len;
@@ -111,6 +125,19 @@ static int find_port(char *path, size_t len)
     return found;
 }
 #endif
+
+/* The bridge first: it is there for nothing else */
+static int find_port(char *path, size_t len)
+{
+    size_t i;
+
+    for (i = 0; i < NUM_PRODUCTS; i++) {
+        if (find_product(products[i], path, len)) {
+            return 1;
+        }
+    }
+    return 0;
+}
 
 int sidbridge_drv_open(const char *name)
 {

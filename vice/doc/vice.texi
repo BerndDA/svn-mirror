@@ -13175,7 +13175,8 @@ Boolean specifying whether to use the old 2200pf capacitors for 6581.
 @vindex SidBridgeDevice
 @item SidBridgeDevice
 String specifying the serial port of the SID bridge (a Raspberry Pi Pico with a SIDKick pico,
-on USB). When empty (default), the bridge is found by its USB product name.
+on USB), or of the Arcade Scope Clock with its SID board. When empty (default), it is found by its
+USB product name, the bridge first.
 The first SID plays on the bridge, further SIDs are emulated. macOS, Linux and BSD only.
 
 @vindex SidBridgeLatency

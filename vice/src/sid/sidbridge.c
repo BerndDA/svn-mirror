@@ -26,8 +26,9 @@
 
 /*
  * The bridge (github.com/BerndDA/arcade-scope-clock, firmware/sid-bridge) is a
- * Raspberry Pi Pico 2 with a SIDKick pico on its pins. It shows up as a USB
- * serial port. Each register write goes there with the CPU cycles since the
+ * Raspberry Pi Pico 2 with a SIDKick pico on its pins; the project's clock
+ * with its SID board (firmware/controller) takes the same stream. Either
+ * shows up as a USB serial port. Each register write goes there with the CPU cycles since the
  * one before; the bridge plays it at that time, a fixed latency later, so
  * the emulation may run in bursts.
  *
