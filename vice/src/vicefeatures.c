@@ -253,6 +253,13 @@ static const feature_list_t featurelist[] = {
 #endif
 #endif
 /* (all) */
+    { "HAVE_SCOPEVIDEO", "Enable video output to an oscilloscope clock",
+#ifndef HAVE_SCOPEVIDEO
+        0 },
+#else
+        1 },
+#endif
+/* (all) */
     { "HAVE_SIDBRIDGE", "Enable SID bridge support",
 #ifndef HAVE_SIDBRIDGE
         0 },

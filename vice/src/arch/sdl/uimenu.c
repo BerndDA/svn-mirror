@@ -50,6 +50,7 @@
 #include "menu_common.h"
 #include "raster.h"
 #include "resources.h"
+#include "scopevideo.h"
 #include "screenshot.h"
 #include "sound.h"
 #include "types.h"
@@ -1888,6 +1889,11 @@ ui_menu_entry_t *sdl_ui_get_main_menu(void)
 
 void sdl_ui_refresh(void)
 {
+#ifdef HAVE_SCOPEVIDEO
+    if (machine_class != VICE_MACHINE_VSID) {
+        scopevideo_frame(sdl_active_canvas);
+    }
+#endif
     video_canvas_refresh_all(sdl_active_canvas);
 }
 

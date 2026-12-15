@@ -4294,6 +4294,74 @@ an old monitor).
 
 @end itemize
 
+Oscilloscope clock (macOS, Linux and BSD): the picture can go over the network to a clock that
+draws on an oscilloscope (@uref{https://github.com/BerndDA/scope-clock}, its scene VIDEO), besides
+VICE's window. No other program is needed.
+
+@table @code
+@vindex ScopeVideo
+@item ScopeVideo
+Boolean specifying whether to send the picture.
+
+@vindex ScopeVideoMode
+@item ScopeVideoMode
+Integer specifying how it is drawn. (0: lines, 1: rings)
+
+@vindex ScopeVideoAutoContrast
+@item ScopeVideoAutoContrast
+Boolean specifying whether the darkest and the brightest colour on the screen become dark and
+full (default). Otherwise the colours keep their own brightness.
+
+@vindex ScopeVideoDelay
+@item ScopeVideoDelay
+Integer specifying how long the clock keeps the pictures back, in milliseconds (10-150, default
+40). Raise it if the picture is uneven on a busy wireless network.
+
+@vindex ScopeVideoGamma
+@item ScopeVideoGamma
+Integer specifying the gamma, in 1/100 (50-300, default 160).
+
+@vindex ScopeVideoPhase
+@item ScopeVideoPhase
+Integer specifying how far the beam is ahead, in 1/10 degrees (-450-450, default -34).
+
+@vindex ScopeVideoAddress
+@item ScopeVideoAddress
+String specifying the clock's IP address. When empty (default), it is found by a broadcast.
+@end table
+
+@table @code
+@findex -scopevideo, +scopevideo
+@item -scopevideo
+@itemx +scopevideo
+Send the picture to the oscilloscope clock, or don't (@code{ScopeVideo=1}, @code{ScopeVideo=0}).
+
+@findex -scopevideomode
+@item -scopevideomode <mode>
+Draw it as lines (0) or rings (1) (@code{ScopeVideoMode}).
+
+@findex -scopevideoautocontrast, +scopevideoautocontrast
+@item -scopevideoautocontrast
+@itemx +scopevideoautocontrast
+Automatic contrast (@code{ScopeVideoAutoContrast=1}, @code{ScopeVideoAutoContrast=0}).
+
+@findex -scopevideodelay
+@item -scopevideodelay <ms>
+Set the delay (@code{ScopeVideoDelay}).
+
+@findex -scopevideogamma
+@item -scopevideogamma <1/100>
+Set the gamma (@code{ScopeVideoGamma}).
+
+@findex -scopevideophase
+@item -scopevideophase <1/10 degrees>
+Set the phase (@code{ScopeVideoPhase}).
+
+@findex -scopevideoaddress
+@item -scopevideoaddress <IP>
+Set the clock's address (@code{ScopeVideoAddress}).
+@end table
+
 @node Keyboard settings, Control port settings, Video settings, Settings and resources
 @section Keyboard settings
 

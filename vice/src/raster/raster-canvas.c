@@ -35,6 +35,7 @@
 #include "machine.h"
 #include "raster-canvas.h"
 #include "raster.h"
+#include "scopevideo.h"
 #include "video.h"
 #include "viewport.h"
 #include "vsync.h"
@@ -118,6 +119,10 @@ void raster_canvas_handle_end_of_frame(raster_t *raster)
     if (!raster->canvas->viewport->update_canvas) {
         return;
     }
+
+#ifdef HAVE_SCOPEVIDEO
+    scopevideo_frame(raster->canvas);
+#endif
 
     if (raster->dont_cache) {
         video_canvas_refresh_all(raster->canvas);

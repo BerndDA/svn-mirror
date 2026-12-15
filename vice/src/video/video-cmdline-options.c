@@ -33,11 +33,17 @@
 #include "lib.h"
 #include "machine.h"
 #include "resources.h"
+#include "scopevideo.h"
 #include "util.h"
 #include "video.h"
 
 int video_cmdline_options_init(void)
 {
+#ifdef HAVE_SCOPEVIDEO
+    if (scopevideo_cmdline_options_init() < 0) {
+        return -1;
+    }
+#endif
     return video_arch_cmdline_options_init();
 }
 

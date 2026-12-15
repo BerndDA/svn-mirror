@@ -99,6 +99,7 @@ VICE_ARG_WITH_LIST(portaudio,               [  --with-portaudio        use PortA
 VICE_ARG_ENABLE_LIST(catweasel,             [  --enable-catweasel      enables CatWeasel (PCI/Zorro/Clockport SID card) support])
 VICE_ARG_ENABLE_LIST(hardsid,               [  --disable-hardsid       disables HardSID support])
 VICE_ARG_ENABLE_LIST(sidbridge,             [  --disable-sidbridge     disables SID bridge support (a SID on a USB serial port)])
+VICE_ARG_ENABLE_LIST(scopevideo,            [  --disable-scopevideo    disables video output to an oscilloscope clock (over the network)])
 VICE_ARG_ENABLE_LIST(midi,                  [  --enable-midi           enable MIDI support])
 VICE_ARG_ENABLE_LIST(new8580filter,         [  --disable-new8580filter disable new 8580 filters])
 VICE_ARG_ENABLE_LIST(parsid,                [  --enable-parsid         enables ParSID support])
@@ -465,6 +466,7 @@ HAVE_GIF_SUPPORT="no "
 HAVE_LIBUSB_SUPPORT="no "
 HAVE_USBSID_SUPPORT="no "
 HAVE_SIDBRIDGE_SUPPORT="no "
+HAVE_SCOPEVIDEO_SUPPORT="no "
 HAVE_HARDSID_SUPPORT="no "
 HAVE_HWSCALE_SUPPORT="no "
 HAVE_IOSID_SUPPORT="no "
@@ -2910,6 +2912,14 @@ if test x"$is_unix" = "xyes" -a x"$enable_sidbridge" != "xno"; then
   fi
 fi
 
+dnl Video output to an oscilloscope clock: sockets and a thread
+if test x"$is_unix" = "xyes" -a x"$enable_scopevideo" != "xno"; then
+  AC_CHECK_HEADER(ifaddrs.h, [HAVE_SCOPEVIDEO_SUPPORT="yes"],)
+  if test x"$HAVE_SCOPEVIDEO_SUPPORT" = "xyes"; then
+    AC_DEFINE([HAVE_SCOPEVIDEO],,[Support for video output to an oscilloscope clock])
+  fi
+fi
+
 dnl Check for ParSID/USBSID/HardSID/CW support
 if test x"$is_unix" = "xyes"; then
 
@@ -3810,6 +3820,7 @@ if test x"$real_arch" = "xUnix" -o x"$real_arch" = "xOSX" -o x"$real_arch" = "xW
     echo "MIDI support                 : $HAVE_MIDI_SUPPORT (--enable/disable-midi)"
     echo "USBSID-Pico support          : $HAVE_USBSID_SUPPORT"
     echo "SID bridge support           : $HAVE_SIDBRIDGE_SUPPORT (--enable/disable-sidbridge)"
+    echo "Oscilloscope clock video     : $HAVE_SCOPEVIDEO_SUPPORT (--enable/disable-scopevideo)"
 fi
 
 if test x"$real_arch" != "xOSX" -a x"$real_arch" != "xBeOS"; then

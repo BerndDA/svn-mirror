@@ -58,6 +58,76 @@ static ui_menu_entry_t palette_menu2[4];
         return sdl_ui_menu_video_slider_helper(activated, param, #resource, min, max);   \
     }
 
+#ifdef HAVE_SCOPEVIDEO
+/* Oscilloscope clock */
+
+UI_MENU_DEFINE_TOGGLE(ScopeVideo)
+UI_MENU_DEFINE_RADIO(ScopeVideoMode)
+UI_MENU_DEFINE_TOGGLE(ScopeVideoAutoContrast)
+UI_MENU_DEFINE_INT(ScopeVideoDelay)
+UI_MENU_DEFINE_INT(ScopeVideoGamma)
+UI_MENU_DEFINE_INT(ScopeVideoPhase)
+UI_MENU_DEFINE_STRING(ScopeVideoAddress)
+
+static const ui_menu_entry_t scopevideo_menu[] = {
+    {   .string   = "Send the picture to the clock",
+        .type     = MENU_ENTRY_RESOURCE_TOGGLE,
+        .callback = toggle_ScopeVideo_callback
+    },
+    SDL_MENU_ITEM_SEPARATOR,
+
+    SDL_MENU_ITEM_TITLE("Drawn as"),
+    {   .string   = "Lines",
+        .type     = MENU_ENTRY_RESOURCE_RADIO,
+        .callback = radio_ScopeVideoMode_callback,
+        .data     = (ui_callback_data_t)0
+    },
+    {   .string   = "Rings",
+        .type     = MENU_ENTRY_RESOURCE_RADIO,
+        .callback = radio_ScopeVideoMode_callback,
+        .data     = (ui_callback_data_t)1
+    },
+    SDL_MENU_ITEM_SEPARATOR,
+
+    {   .string   = "Automatic contrast",
+        .type     = MENU_ENTRY_RESOURCE_TOGGLE,
+        .callback = toggle_ScopeVideoAutoContrast_callback
+    },
+    {   .string   = "Delay (ms, 10-150)",
+        .type     = MENU_ENTRY_RESOURCE_INT,
+        .callback = int_ScopeVideoDelay_callback,
+        .data     = (ui_callback_data_t)"Delay in ms (10-150)"
+    },
+    {   .string   = "Gamma (1/100, 50-300)",
+        .type     = MENU_ENTRY_RESOURCE_INT,
+        .callback = int_ScopeVideoGamma_callback,
+        .data     = (ui_callback_data_t)"Gamma in 1/100 (50-300)"
+    },
+    {   .string   = "Phase (1/10 degrees)",
+        .type     = MENU_ENTRY_RESOURCE_INT,
+        .callback = int_ScopeVideoPhase_callback,
+        .data     = (ui_callback_data_t)"Phase in 1/10 degrees (-450 to 450)"
+    },
+    {   .string   = "IP address",
+        .type     = MENU_ENTRY_RESOURCE_STRING,
+        .callback = string_ScopeVideoAddress_callback,
+        .data     = (ui_callback_data_t)"IP address (empty: found by itself)"
+    },
+    SDL_MENU_LIST_END
+};
+
+#define SCOPEVIDEO_MENU_ENTRY                               \
+    SDL_MENU_ITEM_SEPARATOR,                                \
+                                                            \
+    {   .string   = "Oscilloscope clock",                   \
+        .type     = MENU_ENTRY_SUBMENU,                     \
+        .callback = submenu_callback,                       \
+        .data     = (ui_callback_data_t)scopevideo_menu     \
+    },
+#else
+#define SCOPEVIDEO_MENU_ENTRY
+#endif
+
 /* Border mode menu */
 
 static const ui_menu_entry_t vicii_border_menu[] = {
@@ -918,6 +988,7 @@ const ui_menu_entry_t c128_video_menu[] = {
         .type     = MENU_ENTRY_RESOURCE_TOGGLE,
         .callback = toggle_VICIICheckSbColl_callback
     },
+    SCOPEVIDEO_MENU_ENTRY
     SDL_MENU_LIST_END
 };
 
@@ -993,6 +1064,7 @@ const ui_menu_entry_t c64_video_menu[] = {
         .type     = MENU_ENTRY_RESOURCE_TOGGLE,
         .callback = toggle_VICIICheckSbColl_callback
     },
+    SCOPEVIDEO_MENU_ENTRY
     SDL_MENU_LIST_END
 };
 
@@ -1066,6 +1138,7 @@ const ui_menu_entry_t c64sc_video_menu[] = {
         .type     = MENU_ENTRY_RESOURCE_TOGGLE,
         .callback = toggle_VICIICheckSbColl_callback
     },
+    SCOPEVIDEO_MENU_ENTRY
     SDL_MENU_LIST_END
 };
 
@@ -1152,6 +1225,7 @@ const ui_menu_entry_t c64dtv_video_menu[] = {
         .type     = MENU_ENTRY_RESOURCE_TOGGLE,
         .callback = toggle_VICIICheckSbColl_callback
     },
+    SCOPEVIDEO_MENU_ENTRY
     SDL_MENU_LIST_END
 };
 
@@ -1239,6 +1313,7 @@ const ui_menu_entry_t cbm5x0_video_menu[] = {
         .type     = MENU_ENTRY_RESOURCE_TOGGLE,
         .callback = toggle_VICIICheckSbColl_callback
     },
+    SCOPEVIDEO_MENU_ENTRY
     SDL_MENU_LIST_END
 };
 
@@ -1295,6 +1370,7 @@ const ui_menu_entry_t cbm6x0_7x0_video_menu[] = {
         .type     = MENU_ENTRY_RESOURCE_TOGGLE,
         .callback = toggle_CrtcAudioLeak_callback
     },
+    SCOPEVIDEO_MENU_ENTRY
     SDL_MENU_LIST_END
 };
 
@@ -1351,6 +1427,7 @@ const ui_menu_entry_t pet_video_menu[] = {
         .type     = MENU_ENTRY_RESOURCE_TOGGLE,
         .callback = toggle_CrtcAudioLeak_callback
     },
+    SCOPEVIDEO_MENU_ENTRY
     SDL_MENU_LIST_END
 };
 
@@ -1427,6 +1504,7 @@ const ui_menu_entry_t plus4_video_menu[] = {
         .callback = radio_MachineVideoStandard_callback,
         .data     = (ui_callback_data_t)MACHINE_SYNC_NTSC
     },
+    SCOPEVIDEO_MENU_ENTRY
     SDL_MENU_LIST_END
 };
 
@@ -1514,6 +1592,7 @@ const ui_menu_entry_t vic20_video_menu[] = {
         .callback = radio_MachineVideoStandard_vic20_callback,
         .data     = (ui_callback_data_t)MACHINE_SYNC_NTSC
     },
+    SCOPEVIDEO_MENU_ENTRY
     SDL_MENU_LIST_END
 };
 

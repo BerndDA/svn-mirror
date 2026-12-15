@@ -272,6 +272,7 @@ noinst_HEADERS = \
 	uimon.h \
 	usbsid.h \
 	sidbridge.h \
+	scopevideo.h \
 	util.h \
 	version.h.in \
 	version.h \

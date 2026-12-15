@@ -49,6 +49,7 @@
 #include "video-color.h"
 #include "video.h"
 #include "viewport.h"
+#include "scopevideo.h"
 #include "util.h"
 #include "ui.h"
 
@@ -57,11 +58,19 @@
 
 int video_resources_init(void)
 {
+#ifdef HAVE_SCOPEVIDEO
+    if (scopevideo_resources_init() < 0) {
+        return -1;
+    }
+#endif
     return video_arch_resources_init();
 }
 
 void video_resources_shutdown(void)
 {
+#ifdef HAVE_SCOPEVIDEO
+    scopevideo_shutdown();
+#endif
     video_arch_resources_shutdown();
 }
 
