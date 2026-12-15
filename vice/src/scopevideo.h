@@ -37,8 +37,12 @@ int scopevideo_cmdline_options_init(void);
 /* Ends the stream and the thread */
 void scopevideo_shutdown(void);
 
-/* A picture is complete in the canvas's draw buffer. Only copies it */
-void scopevideo_frame(struct video_canvas_s *canvas);
+/* A picture is complete in the canvas's draw buffer: the emulation's, or VICE's
+   menu over it. Only copies it */
+void scopevideo_frame(struct video_canvas_s *canvas, int menu);
+
+/* The C64's VIC-II is at the end of this raster line */
+void scopevideo_line(unsigned int line);
 
 #endif /* HAVE_SCOPEVIDEO */
 

@@ -1,0 +1,839 @@
+/** \file   scopegame.c
+ * \brief   Games as lines and ellipses for an oscilloscope clock
+ *
+ * The emulated game does everything as always; here its sprites and the
+ * characters on its screen become strokes, as in a vector arcade game. A game
+ * needs its own rules: what its characters mean and how its hero looks. Known:
+ * The Great Giana Sisters. No file of VICE's is needed here, so the clock's
+ * repository can build and test this alone (simulator/tools/orbit-game there).
+ */
+
+/*
+ * This file is part of VICE, the Versatile Commodore Emulator.
+ * See README for copyright notice.
+ *
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2 of the License, or
+ *  (at your option) any later version.
+ *
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program; if not, write to the Free Software
+ *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
+ *  02111-1307  USA.
+ *
+ */
+
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "scopegame.h"
+
+#define PI 3.14159265358979f
+
+#define SCALE  0.0135f          /* picture units per pixel */
+#define GROUND_Y (-0.8f)        /* the ground's surface, pixel line 176 */
+#define AHEAD  22.0f            /* pixels the view is ahead of the hero */
+#define EDGE   1.3f             /* the round screen */
+#define CUT    1.4f             /* strokes are cut here (the clock cuts them at its edge, after its burn-in drift) */
+
+/* ------------------------------------------------------------------------- */
+/* The list. Coordinates go in as pixels, y down, moved by ox, oy */
+
+static struct {
+    scopegame_shape_t *s;
+    int n, max, part;
+    float ox, oy;               /* where the part being drawn is */
+    float cx, cy;               /* the view's middle */
+} li;
+
+static void add(int kind, int mask, float a, float b, float c, float d)
+{
+    if (li.n < li.max) {
+        scopegame_shape_t *s = &li.s[li.n++];
+
+        s->kind = (uint8_t)kind;
+        s->mask = (uint8_t)mask;
+        s->part = (uint8_t)li.part;
+        s->v[0] = a;
+        s->v[1] = b;
+        s->v[2] = c;
+        s->v[3] = d;
+    }
+}
+
+static float ux(float x) { return (x + li.ox - li.cx) * SCALE; }
+static float uy(float y) { return (li.cy - y - li.oy) * SCALE; }
+
+static void unit_line(float x1, float y1, float x2, float y2)
+{
+    float dx = x2 - x1, dy = y2 - y1, a = dx * dx + dy * dy;
+    float b = x1 * dx + y1 * dy, d = b * b - a * (x1 * x1 + y1 * y1 - CUT * CUT), t0, t1;
+
+    if (a < 1e-10f || d <= 0.0f) {
+        return;
+    }
+    t0 = (-b - sqrtf(d)) / a;
+    t1 = (-b + sqrtf(d)) / a;
+    t0 = t0 < 0.0f ? 0.0f : t0;
+    t1 = t1 > 1.0f ? 1.0f : t1;
+    if (t0 < t1) {
+        add(SCOPEGAME_LINE, 0xff, x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy);
+    }
+}
+
+static void line(float x1, float y1, float x2, float y2)
+{
+    unit_line(ux(x1), uy(y1), ux(x2), uy(y2));
+}
+
+static void path(const float *p, int points)
+{
+    int i;
+
+    for (i = 1; i < points; i++) {
+        line(p[2 * i - 2], p[2 * i - 1], p[2 * i], p[2 * i + 1]);
+    }
+}
+#define PATH(...) do { const float p_[] = { __VA_ARGS__ }; path(p_, (int)(sizeof p_ / sizeof p_[0] / 2)); } while (0)
+
+static void ellipse(float cx, float cy, float rx, float ry, int mask)
+{
+    float x[17], y[17];
+    int i, over = 0;
+
+    for (i = 0; i <= 16; i++) {
+        x[i] = ux(cx - rx * cosf(i * PI / 8.0f));
+        y[i] = uy(cy - ry * sinf(i * PI / 8.0f));
+        over |= i < 16 && (mask >> (i >> 1) & 1) && hypotf(x[i], y[i]) > EDGE;
+    }
+    if (!over) {
+        add(SCOPEGAME_ELLIPSE, mask, ux(cx), uy(cy), rx * SCALE, ry * SCALE);
+        return;
+    }
+    for (i = 0; i < 16; i++) {  /* over the edge whole octants would go: as strokes */
+        if (mask >> (i >> 1) & 1) {
+            unit_line(x[i], y[i], x[i + 1], y[i + 1]);
+        }
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Sprites: 24 x 24 pixels of colours, -1: nothing */
+
+#define N 24
+enum { WHITE = 1, RED = 2, BLUE = 6, YELLOW = 7, SKIN = 10 };
+
+static void put_sprite(const scopegame_state_t *st, int ptr, int multi, int colour, int dy, int8_t px[N][N])
+{
+    const uint8_t *d = st->mem + ptr * 64;
+    int x, y;
+
+    for (y = 0; y < 21 && y + dy < N; y++) {
+        unsigned int v = (unsigned int)d[3 * y] << 16 | (unsigned int)d[3 * y + 1] << 8 | d[3 * y + 2];
+
+        for (x = 0; x < N; x++) {
+            unsigned int b = multi ? v >> (22 - (x & ~1)) & 3 : (v >> (23 - x) & 1) * 2;
+
+            if (b) {
+                px[y + dy][x] = (int8_t)(b == 1 ? SKIN : b == 3 ? RED : colour);
+            }
+        }
+    }
+}
+
+/* Regions smaller than min pixels go to the neighbour they share the longest edge with */
+static void despeckle(int8_t px[N][N], int min)
+{
+    static const int8_t dir[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+    static uint16_t q[N * N], best[N * N];
+    int round, i, j, k, c;
+
+    for (round = 0; round < 40; round++) {
+        uint8_t seen[N][N];
+        int bn = 0, bto = -1;
+
+        memset(seen, 0, sizeof seen);
+        for (i = 0; i < N * N; i++) {
+            int touch[17], n = 1, to = 0;
+
+            if (seen[i / N][i % N]) {
+                continue;
+            }
+            memset(touch, 0, sizeof touch);
+            c = px[i / N][i % N];
+            q[0] = (uint16_t)i;
+            seen[i / N][i % N] = 1;
+            for (j = 0; j < n; j++) {
+                for (k = 0; k < 4; k++) {
+                    int x = q[j] % N + dir[k][0], y = q[j] / N + dir[k][1];
+
+                    if (x < 0 || y < 0 || x >= N || y >= N) {
+                        touch[0]++;
+                    } else if (px[y][x] != c) {
+                        touch[px[y][x] + 1]++;
+                    } else if (!seen[y][x]) {
+                        seen[y][x] = 1;
+                        q[n++] = (uint16_t)(y * N + x);
+                    }
+                }
+            }
+            if (n < min && (!bn || n < bn)) {
+                for (k = 1; k < 17; k++) {
+                    to = touch[k] > touch[to] ? k : to;
+                }
+                bn = n;
+                bto = to - 1;
+                memcpy(best, q, (size_t)n * sizeof *q);
+            }
+        }
+        if (!bn) {
+            return;
+        }
+        for (i = 0; i < bn; i++) {
+            px[best[i] / N][best[i] % N] = (int8_t)bto;
+        }
+    }
+}
+
+typedef struct point_s { float x, y; } point_t;
+
+/* Ramer-Douglas-Peucker: the points of p[a..b] that matter, as strokes */
+static void simplify(const point_t *p, int a, int b, float eps)
+{
+    float dx = p[b].x - p[a].x, dy = p[b].y - p[a].y, l = hypotf(dx, dy), far = 0.0f;
+    int i, at = a;
+
+    for (i = a + 1; i < b; i++) {
+        float d = l > 0.0f ? fabsf(dx * (p[a].y - p[i].y) - (p[a].x - p[i].x) * dy) / l
+                           : hypotf(p[i].x - p[a].x, p[i].y - p[a].y);
+
+        if (d > far) {
+            far = d;
+            at = i;
+        }
+    }
+    if (far <= eps) {
+        line(p[a].x, p[a].y, p[b].x, p[b].y);
+    } else {
+        simplify(p, a, at, eps);
+        simplify(p, at, b, eps);
+    }
+}
+
+/* The borders between the regions as strokes: followed from junction to
+   junction over the pixels' corners, through the middles of their edges, so a
+   staircase becomes a slope */
+static uint8_t edge[N + 2][N + 2][2];   /* from x, y: [0] to the right, [1] down */
+
+static uint8_t *edge_at(int x, int y, int d)
+{
+    switch (d) {
+        case 0:  return &edge[y][x][0];
+        case 1:  return &edge[y][x][1];
+        case 2:  return x > 0 ? &edge[y][x - 1][0] : NULL;
+        default: return y > 0 ? &edge[y - 1][x][1] : NULL;
+    }
+}
+
+static int edges(int x, int y, int all)
+{
+    int d, n = 0;
+
+    for (d = 0; d < 4; d++) {
+        const uint8_t *e = edge_at(x, y, d);
+
+        n += e != NULL && (*e == 1 || (all && *e == 2));
+    }
+    return n;
+}
+
+static void follow(int x, int y, int d, float eps)
+{
+    static const int8_t sx[4] = { 1, 0, -1, 0 }, sy[4] = { 0, 1, 0, -1 };
+    static point_t p[2 * (N + 1) * (N + 1) + 4];
+    int x0 = x, y0 = y, n = 1;
+
+    p[0].x = (float)x;
+    p[0].y = (float)y;
+    for (;;) {
+        *edge_at(x, y, d) = 2;
+        p[n].x = x + sx[d] / 2.0f;
+        p[n++].y = y + sy[d] / 2.0f;
+        x += sx[d];
+        y += sy[d];
+        if ((x == x0 && y == y0) || edges(x, y, 1) != 2 || edges(x, y, 0) != 1) {
+            break;
+        }
+        for (d = 0; edge_at(x, y, d) == NULL || *edge_at(x, y, d) != 1; d++) {
+        }
+    }
+    if (x == x0 && y == y0) {   /* closed: in two halves, split at the point furthest away */
+        int i, far = 1;
+        float fd = -1.0f;
+
+        p[n] = p[1];
+        for (i = 1; i < n; i++) {
+            float l = hypotf(p[i].x - p[1].x, p[i].y - p[1].y);
+
+            if (l > fd) {
+                fd = l;
+                far = i;
+            }
+        }
+        simplify(p, 1, far, eps);
+        simplify(p, far, n, eps);
+    } else {
+        p[n].x = (float)x;
+        p[n].y = (float)y;
+        simplify(p, 0, n, eps);
+    }
+}
+
+static void trace(int8_t px[N][N], float eps)
+{
+    int x, y, d, loops;
+
+    memset(edge, 0, sizeof edge);
+    for (y = 0; y <= N; y++) {
+        for (x = 0; x <= N; x++) {
+            int p = x < N && y < N ? px[y][x] : -1;
+
+            edge[y][x][0] = x < N && p != (y > 0 ? px[y - 1][x] : -1);
+            edge[y][x][1] = y < N && p != (x > 0 ? px[y][x - 1] : -1);
+        }
+    }
+    for (loops = 0; loops < 2; loops++) {
+        for (y = 0; y <= N; y++) {
+            for (x = 0; x <= N; x++) {
+                for (d = 0; d < 4; d++) {
+                    const uint8_t *e = edge_at(x, y, d);
+
+                    if (e != NULL && *e == 1 && (loops || edges(x, y, 1) != 2)) {
+                        follow(x, y, d, eps);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* The Great Giana Sisters: screen at $C800, characters and sprites from $C000,
+   the level's fine scroll as the VIC-II has it below the clouds. Giana is sprites 0 - 2, each a pixel
+   lower: 15 poses of three. */
+
+#define GS_SCREEN   0x0800
+#define GS_POSE     0x30
+#define GS_POSE_END 0x5d
+#define GS_MAGIC_END 0x66        /* from GS_POSE_END on: the cloud, three times three */
+
+typedef struct box_s { int n, x0, x1, y0, y1; float x; } box_t;
+
+/* The box and the centre of a colour */
+static box_t find(int8_t px[N][N], int colour, int y0, int y1)
+{
+    box_t b = { 0, 99, -1, 99, -1, 0.0f };
+    int x, y;
+
+    for (y = y0; y < y1; y++) {
+        for (x = 0; x < N; x++) {
+            if (px[y][x] == colour) {
+                b.n++;
+                b.x += x + 0.5f;
+                b.x0 = x < b.x0 ? x : b.x0;
+                b.x1 = x + 1 > b.x1 ? x + 1 : b.x1;
+                b.y0 = y < b.y0 ? y : b.y0;
+                b.y1 = y + 1 > b.y1 ? y + 1 : b.y1;
+            }
+        }
+    }
+    b.x /= b.n ? b.n : 1;
+    return b;
+}
+
+/* A shoe: a white piece at the bottom of the pose */
+typedef struct foot_s { float x, a, b, ya, yb; } foot_t;
+
+static int find_feet(int8_t px[N][N], foot_t *feet, int max)
+{
+    static const float ground = 22.4f, lift = 1.2f; /* a lifted foot counts more: at this size it would hardly show */
+    uint8_t seen[N][N];
+    int n = 0, x, y, i, j, u, v;
+
+    memset(seen, 0, sizeof seen);
+    for (y = 17; y < N; y++) {
+        for (x = 0; x < N; x++) {
+            int qx[N * 7], qy[N * 7], c = 1, x0 = x, x1 = x, low = y;
+            float mx = 0.0f, my = 0.0f, vx = 0.0f, xy = 0.0f, t, a, b, l, top;
+            foot_t f;
+
+            if (px[y][x] != WHITE || seen[y][x]) {
+                continue;
+            }
+            qx[0] = x;
+            qy[0] = y;
+            seen[y][x] = 1;
+            for (i = 0; i < c; i++) {
+                for (v = -1; v < 2; v++) {
+                    for (u = -1; u < 2; u++) {
+                        int X = qx[i] + u, Y = qy[i] + v;
+
+                        if (X >= 0 && X < N && Y >= 17 && Y < N && px[Y][X] == WHITE && !seen[Y][X]) {
+                            seen[Y][X] = 1;
+                            qx[c] = X;
+                            qy[c++] = Y;
+                        }
+                    }
+                }
+            }
+            if (c < 2) {
+                continue;
+            }
+            for (i = 0; i < c; i++) {
+                mx += (float)qx[i] / c;
+                my += (float)qy[i] / c;
+                x0 = qx[i] < x0 ? qx[i] : x0;
+                x1 = qx[i] > x1 ? qx[i] : x1;
+                low = qy[i] > low ? qy[i] : low;
+            }
+            for (i = 0; i < c; i++) {
+                vx += (qx[i] - mx) * (qx[i] - mx);
+                xy += (qx[i] - mx) * (qy[i] - my);
+            }
+            t = vx > 0.0f ? xy / vx : 0.0f;     /* its tilt: the heel up behind, the toes up in front */
+            t = t < -0.6f ? -0.6f : t > 0.6f ? 0.6f : t;
+            a = x0 + 0.3f;
+            b = x1 + 0.7f;
+            if (low >= 22 && fabsf(t) < 0.3f) {
+                t = 0.0f;                       /* it stands */
+            }
+            if (low < 22 && b - a < 3.6f) {     /* in the air, half hidden by the leg */
+                a = mx + 0.5f - 1.8f;
+                b = a + 3.6f;
+            }
+            l = low + 0.4f;
+            top = ground - (ground - l + fabsf(t) * (b - a)) * lift;
+            l = ground - (ground - l) * lift;
+            f.x = mx + 0.5f;
+            f.a = a;
+            f.b = b;
+            f.ya = t > 0.0f ? top : l;
+            f.yb = t > 0.0f ? l : top;
+            for (j = n < max ? n++ : max - 1; j > 0 && feet[j - 1].x > f.x; j--) {
+                feet[j] = feet[j - 1];
+            }
+            feet[j] = f;
+        }
+    }
+    return n;
+}
+
+static void arms(int8_t px[N][N], float c, float mid, float m)
+{
+    int d, x, y;
+
+    for (d = -1; d < 2; d += 2) {               /* the skin that reaches furthest beside the body */
+        int bx = 0, by = -1;
+
+        for (y = 8; y < 18 && (m == 0.0f || d == m); y++) {
+            for (x = 0; x < N; x++) {
+                if (px[y][x] == SKIN && (x + 0.5f - c) * d > 8 && (by < 0 || (x - bx) * d > 0)) {
+                    bx = x;
+                    by = y;
+                }
+            }
+        }
+        if (by >= 0) {
+            line(mid + 2.2f * d, 14.6f, bx + 0.5f, by + 0.5f);
+        }
+    }
+}
+
+/* After the first item the game swaps her sprites: wild hair in spikes, no
+   bow, a shirt instead of the skirt. Here c is the head's middle, m forward */
+static void punk(int8_t px[N][N], float c, float m)
+{
+    static const float hair[][2] = {            /* from the forehead over the top and down the back */
+        { 6.6f, 6.6f }, { 9.6f, 4.6f }, { 5.6f, 3.8f }, { 7.2f, 0.0f }, { 2.6f, 2.4f }, { 1.4f, -1.2f },
+        { -1.8f, 2.0f }, { -5.0f, -0.8f }, { -5.4f, 3.2f }, { -10.2f, 2.2f }, { -8.0f, 6.0f }, { -12.2f, 7.2f },
+        { -8.8f, 9.4f }, { -12.2f, 12.0f }, { -8.4f, 12.4f }, { -10.4f, 16.4f }, { -5.0f, 13.4f }
+    };
+    const float waist = 17.6f;
+    box_t top = find(px, RED, 14, 18);
+    foot_t feet[3];
+    float mid = top.n ? (top.x0 + top.x1) / 2.0f : c;
+    int i, n;
+
+    for (i = 1; i < (int)(sizeof hair / sizeof hair[0]); i++) {
+        line(c + hair[i - 1][0] * m, hair[i - 1][1], c + hair[i][0] * m, hair[i][1]);
+    }
+    ellipse(c, 8.6f, 7.4f, 5.2f, m > 0.0f ? 0x30 : 0xc0);   /* the face, the fringe, the eye */
+    PATH(c - 2.5f * m, 13.4f, c + 0.5f * m, 8, c + 6.6f * m, 6.6f);
+    ellipse(c + 4 * m, 9.4f, 0.9f, 1.5f, 0xff);
+    PATH(mid - 2.4f, 13.8f, mid - 3.6f, waist, mid + 3.6f, waist, mid + 2.4f, 13.8f);
+    arms(px, c, mid, m);
+    n = find_feet(px, feet, 3);
+    for (i = 0; i < n; i++) {
+        float hip = mid + (n > 1 && feet[1].x - feet[0].x > 3.0f ? (i ? 2.6f : -2.6f) : 0.0f);
+
+        if (m > 0.0f) {
+            PATH(hip, waist, feet[i].a, feet[i].ya, feet[i].b, feet[i].yb);
+        } else {
+            PATH(hip, waist, feet[i].b, feet[i].yb, feet[i].a, feet[i].ya);
+        }
+    }
+}
+
+/* At 25 pixels a faithful trace of her is a blob, so she is drawn as a cartoon
+   whose parts follow the sprite: the head, the skirt (blue), the shoes (white)
+   and a stretched arm are measured in the pose */
+static void giana(const scopegame_state_t *st, int ptr)
+{
+    int8_t px[N][N];
+    box_t hair, eye, skirt;
+    foot_t feet[3];
+    float c, m, b, mid, hem;
+    int front, n, i, d;
+
+    memset(px, -1, sizeof px);
+    put_sprite(st, ptr + 2, 0, WHITE, 2, px);
+    put_sprite(st, ptr + 1, 1, BLUE, 1, px);
+    put_sprite(st, ptr, 1, YELLOW, 0, px);
+    hair = find(px, YELLOW, 3, 8);
+    eye = find(px, WHITE, 5, 13);
+    skirt = find(px, BLUE, 13, 21);
+    if (!hair.n || !eye.n || !skirt.n) {
+        return;
+    }
+    c = (hair.x0 + hair.x1) / 2.0f;
+    if (hair.x1 - hair.x0 > 17) {
+        m = eye.x < c ? -1.0f : 1.0f;
+        punk(px, eye.x - 4.0f * m, m);
+        return;
+    }
+    front = eye.x1 - eye.x0 > 6;
+    m = !front && eye.x < c ? -1.0f : 1.0f;     /* forward */
+
+    ellipse(c, 8.6f, 7.4f, 5.2f, 0xff);
+    b = front ? c : c - 1.5f * m;               /* the bow: two loops and a knot */
+    PATH(b - 1, 2.6f, b - 5.5f, 0.3f, b - 5.5f, 4.4f, b - 1, 2.6f);
+    PATH(b + 1, 2.6f, b + 5.5f, 0.3f, b + 5.5f, 4.4f, b + 1, 2.6f);
+    line(b - 1, 2.6f, b + 1, 2.6f);
+    for (d = -1; d < 2; d += 2) {               /* her hair, down to the shoulders */
+        if (front || d == -m) {
+            PATH(c + 7.3f * d, 8, c + 8.8f * d, 14, c + 4.6f * d, 12.8f);
+        }
+    }
+    if (front) {
+        ellipse(c - 3, 9, 1.2f, 1.8f, 0xff);
+        ellipse(c + 3, 9, 1.2f, 1.8f, 0xff);
+        PATH(c - 7, 7.4f, c, 5.8f, c + 7, 7.4f);
+    } else {                                    /* the fringe, the eye */
+        PATH(c - 2.5f * m, 13.4f, c + 0.5f * m, 8, c + 7 * m, 6.6f);
+        ellipse(c + 4 * m, 9.4f, 0.9f, 1.5f, 0xff);
+    }
+    mid = (skirt.x0 + skirt.x1) / 2.0f;
+    hem = skirt.y0 + 1.4f;                      /* a little short: room for the legs */
+    PATH(mid - 2.6f, 13.8f, skirt.x0, hem, skirt.x1, hem, mid + 2.6f, 13.8f);
+    arms(px, c, mid, front ? 0.0f : m);
+    n = find_feet(px, feet, 3);
+    for (i = 0; i < n; i++) {
+        float hip = mid + (n > 1 && feet[1].x - feet[0].x > 3.0f ? (i ? 2.0f : -2.0f) : 0.0f);
+        int back = front ? i == 0 : m < 0;      /* the heel is on the right */
+
+        if (back) {
+            PATH(hip, hem, feet[i].b, feet[i].yb, feet[i].a, feet[i].ya);
+        } else {
+            PATH(hip, hem, feet[i].a, feet[i].ya, feet[i].b, feet[i].yb);
+        }
+    }
+}
+
+/* The cloud she changes in, three pictures: a star that turns */
+static void magic(int phase)
+{
+    float x = 0.0f, y = 0.0f, u, v, a, l;
+    int i;
+
+    for (i = 0; i <= 16; i++) {
+        a = (i + phase * 2.0f / 3.0f) * PI / 8.0f;
+        l = i & 1 ? 6.5f : 12.0f;
+        u = 12.0f + l * cosf(a);
+        v = 12.0f + l * sinf(a);
+        if (i) {
+            line(x, y, u, v);
+        }
+        x = u;
+        y = v;
+    }
+}
+
+static void owl(void)
+{
+    ellipse(12, 12, 10, 7.5f, 0xf9);            /* open at the top, between the horns */
+    PATH(3.2f, 8.2f, 0.5f, 1, 8, 5, 16, 5, 23.5f, 1, 20.8f, 8.2f);
+    PATH(5, 8.6f, 12, 12, 19, 8.6f);
+    ellipse(7.8f, 12.4f, 1.5f, 1.5f, 0xff);
+    ellipse(16.2f, 12.4f, 1.5f, 1.5f, 0xff);
+    PATH(8, 16, 12, 15, 16, 16);
+}
+
+/* The screen's characters */
+static const uint8_t *gs_screen;
+
+static int g(int x, int y) { return x < 0 || x >= 40 || y < 2 || y >= 25 ? 0 : gs_screen[y * 40 + x]; }
+static int is_ground(int c) { return (c >= 0x3a && c <= 0x42) || (c >= 0x79 && c <= 0x7e); }
+static int is_pipe(int c)   { return c >= 0x5d && c <= 0x6b; }
+static int is_bridge(int c) { return c == 0x52 || c == 0x53; }
+static int is_block(int c)  { return (c >= 0x43 && c <= 0x51) || c == 0xeb || c == 0xf2; }
+static int is_spark(int c)  { return c >= 0xf3 && c <= 0xf9; }
+/* (empty, bushes, clouds: not drawn; crystals A6 - A9, mushrooms B4 - BD) */
+static int has_rule(int c)
+{
+    return !c || is_ground(c) || is_pipe(c) || is_bridge(c) || is_block(c) || is_spark(c)
+           || (c >= 0xa6 && c <= 0xcf) || (c >= 0xda && c <= 0xe3);
+}
+
+/* Blocks are two characters high. Returns how many wide, 0: none starts here */
+static int block(int x, int y, int *gold)
+{
+    int c = g(x, y), d = g(x + 1, y);
+
+    *gold = c == 0x46 && g(x, y + 1) == 0x49;
+    return c == 0x43 && (d == 0xeb || x == 39) ? 3 : *gold ? 3 : c == 0x4c && d == 0x4d ? 3
+           : c == 0x4c && (d == 0x4e || x == 39) ? 2 : 0;
+}
+
+static void diamond(float x, float y, float r, int cross)
+{
+    PATH(x, y - r, x + r, y, x, y + r, x - r, y, x, y - r);
+    if (cross) {
+        line(x, y - r, x, y + r);
+        line(x - r, y, x + r, y);
+    }
+}
+
+static uint8_t drawn[26][41];   /* the characters of the blocks found */
+
+/* Anything without a rule of its own (other stages), blocks laid otherwise too */
+static int is_other(int x, int y)
+{
+    int c = g(x, y);
+
+    return !has_rule(c) || (is_block(c) && !drawn[y][x]);
+}
+
+static void playfield(void)
+{
+    int x, y, e, w, i, gold;
+
+    memset(drawn, 0, sizeof drawn);
+
+    /* Ground: its surface as one stroke from gap to gap, the edges of a gap down to the bottom */
+    for (y = 2; y < 25; y++) {
+        for (x = 0; x < 40; x++) {
+            if (!is_ground(g(x, y)) || is_ground(g(x, y - 1))
+                || (is_ground(g(x - 1, y)) && !is_ground(g(x - 1, y - 1)))) {
+                continue;
+            }
+            for (e = x; is_ground(g(e + 1, y)) && !is_ground(g(e + 1, y - 1)); e++) {
+            }
+            line(x * 8, y * 8, e * 8 + 8, y * 8);
+            if (x > 0 && !g(x - 1, y)) {
+                PATH(x * 8, y * 8, x * 8 + 2, y * 8 + 8, x * 8 + 5, 200);
+            }
+            if (e < 39 && !g(e + 1, y)) {
+                PATH(e * 8 + 8, y * 8, e * 8 + 6, y * 8 + 8, e * 8 + 3, 200);
+            }
+            x = e;
+        }
+    }
+    /* Blocks: a row of them is two long strokes and the walls between; where
+       blocks stand on blocks, one stroke */
+    for (y = 2; y < 24; y++) {
+        for (x = 0; x < 40; x++) {
+            int from = -1;
+
+            if (!block(x, y, &gold)) {
+                continue;
+            }
+            line(x * 8, y * 8, x * 8, y * 8 + 16);
+            for (e = x; (w = block(e, y, &gold)) != 0; e += w) {
+                int g2, stands = block(e, y + 2, &g2) || is_ground(g(e, y + 2));
+
+                if (stands && from >= 0) {
+                    line(from * 8, y * 8 + 16, e * 8, y * 8 + 16);
+                }
+                from = stands ? -1 : from < 0 ? e : from;
+                for (i = e; i < e + w && i < 40; i++) {
+                    drawn[y][i] = drawn[y + 1][i] = 1;
+                }
+                if (e + w < 40) {
+                    line((e + w) * 8, y * 8, (e + w) * 8, y * 8 + 16);
+                }
+                if (gold) {
+                    ellipse(e * 8 + 12, y * 8 + 8, 6, 3.2f, 0xff);
+                }
+            }
+            if (from >= 0) {
+                line(from * 8, y * 8 + 16, e * 8, y * 8 + 16);
+            }
+            line(x * 8, y * 8, e * 8, y * 8);
+            x = e - 1;
+        }
+    }
+    /* A bridge: its deck, and the rope under it */
+    for (y = 2; y < 25; y++) {
+        for (x = 0; x < 40; x++) {
+            if (is_bridge(g(x, y))) {
+                for (e = x; is_bridge(g(e + 1, y)); e++) {
+                }
+                line(x * 8, y * 8, e * 8 + 8, y * 8);
+                line(x * 8, y * 8 + 5, e * 8 + 8, y * 8 + 5);
+                x = e;
+            }
+        }
+    }
+    for (y = 2; y < 25; y++) {
+        for (x = 0; x < 40; x++) {
+            int c = g(x, y), X = x * 8, Y = y * 8;
+
+            if (c == 0xa6) {
+                diamond(X + 8, Y + 8, 8, 1);
+            } else if (c == 0xf7 || (is_spark(c) && y > 2)) {   /* a crystal out of a block */
+                diamond(X + 4, Y + 4, 4, 0);
+            } else if (c == 0xb4) {                             /* a mushroom */
+                ellipse(X + 16, Y + 8, 16, 7.5f, 0x0f);
+                line(X, Y + 8, X + 32, Y + 8);
+                line(X + 11, Y + 8, X + 12, Y + 24);
+                line(X + 21, Y + 8, X + 20, Y + 24);
+            }
+        }
+    }
+    /* Pipes: 6 characters wide, the outline and a ring under the rim */
+    for (x = 0; x < 40; x++) {
+        for (y = 2; y < 25 && g(x, y) != 0x5d; y++) {
+        }
+        if (y < 25) {
+            float l = x * 8.0f, r = l + 46.0f, t = y * 8.0f;
+
+            for (e = y; is_pipe(g(x, e)); e++) {
+            }
+            line(l, t, r, t);
+            line(l, t, l, t + 8);
+            line(r, t, r, t + 8);
+            line(l, t + 8, r, t + 8);
+            line(l + 4, t + 8, l + 4, e * 8);
+            line(r - 4, t + 8, r - 4, e * 8);
+        }
+    }
+    /* Anything else: the outline of what isn't empty, in strokes as long as they go */
+    for (y = 3; y < 25; y++) {
+        for (x = 0; x < 40; x++) {
+            for (e = x; e < 40 && is_other(e, y) != is_other(e, y - 1); e++) {
+            }
+            if (e > x) {
+                line(x * 8, y * 8, e * 8, y * 8);
+                x = e;
+            }
+        }
+    }
+    for (x = 1; x < 40; x++) {
+        for (y = 2; y < 25; y++) {
+            for (e = y; e < 25 && is_other(x, e) != is_other(x - 1, e); e++) {
+            }
+            if (e > y) {
+                line(x * 8, y * 8, x * 8, e * 8);
+                y = e;
+            }
+        }
+    }
+}
+
+static int digits(const uint8_t *s) { return s[0] >= '0' && s[0] <= '9' && s[1] >= '0' && s[1] <= '9'; }
+
+static int giana_sisters(const scopegame_state_t *st)
+{
+    static float hero_x = 150.0f;
+    const uint8_t *row = st->mem + GS_SCREEN + 40, *ptr = st->mem + GS_SCREEN + 0x3f8;
+    uint32_t hash = 2166136261u;
+    int i, x, y;
+
+    /* The game: its screen, the one pose of Giana's that is never swapped. A stage: the numbers in the status line */
+    if (st->bank != 0 || (st->vic[0x18] & 0xf0) != 0x20 || !digits(row + 21) || !digits(row + 29) || !digits(row + 35)) {
+        return 0;
+    }
+    for (i = (GS_POSE_END - 3) * 64; i < GS_POSE_END * 64; i++) {
+        if (i % 64 != 63) {
+            hash = (hash ^ st->mem[i]) * 16777619u;
+        }
+    }
+    if (hash != 0x42544572u) {
+        return 0;
+    }
+
+    gs_screen = st->mem + GS_SCREEN;
+    li.cy = 176.0f + GROUND_Y / SCALE;
+#define SPRITE_ON(i) (st->vic[0x15] >> (i) & 1)
+#define SPRITE_X(i)  (st->vic[2 * (i)] + ((st->vic[0x10] >> (i) & 1) << 8) - 24)
+#define SPRITE_Y(i)  (st->vic[2 * (i) + 1] - 50)
+    i = SPRITE_ON(0) && ptr[0] >= GS_POSE && ptr[0] < GS_MAGIC_END && (ptr[0] - GS_POSE) % 3 == 0;
+    if (i) {
+        hero_x = SPRITE_X(0) + 12.0f;
+    }
+    li.cx = hero_x + AHEAD;
+    if (i && st->vic[1] <= 226) {               /* (below: she fell) */
+        li.ox = (float)SPRITE_X(0);
+        li.oy = (float)SPRITE_Y(0);
+        li.part = SCOPEGAME_HERO;
+        if (ptr[0] < GS_POSE_END) {
+            giana(st, ptr[0]);
+        } else {
+            magic((ptr[0] - GS_POSE_END) / 3);
+        }
+    }
+    li.part = SCOPEGAME_OTHERS;
+    for (i = 3; i < 8; i++) {
+        if (!SPRITE_ON(i) || ptr[i] < GS_POSE_END) {
+            continue;
+        }
+        x = SPRITE_X(i);
+        y = SPRITE_Y(i);
+        x = x >= 480 ? x - 504 : x;             /* left of the screen */
+        if (is_block(g((x + 12 - (st->vic[0x16] & 7)) / 8, (y + 10) / 8))) {
+            continue;                           /* what a block hides, until it comes out */
+        }
+        li.ox = (float)x;
+        li.oy = (float)y;
+        if (ptr[i] == 0x92 || ptr[i] == 0x93) {
+            owl();
+        } else {
+            int8_t px[N][N];
+
+            memset(px, -1, sizeof px);
+            put_sprite(st, ptr[i], st->vic[0x1c] >> i & 1, st->vic[0x27 + i] & 15, 0, px);
+            despeckle(px, 8);
+            trace(px, 0.9f);
+        }
+    }
+    li.ox = (float)(st->vic[0x16] & 7);
+    li.oy = 0.0f;
+    li.part = SCOPEGAME_FIELD;
+    playfield();
+    return 1;
+}
+
+int scopegame_shapes(const scopegame_state_t *st, scopegame_shape_t *out, int max)
+{
+    li.s = out;
+    li.n = 0;
+    li.max = max;
+    return giana_sisters(st) ? li.n : -1;
+}

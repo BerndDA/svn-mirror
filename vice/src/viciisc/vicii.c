@@ -44,6 +44,7 @@
 #include "raster-line.h"
 #include "raster-modes.h"
 #include "resources.h"
+#include "scopevideo.h"
 #include "screenshot.h"
 #include "types.h"
 #include "vicii-chip-model.h"
@@ -433,6 +434,10 @@ void vicii_raster_draw_handler(void)
                            <= ((unsigned int)vicii.last_displayed_line - vicii.screen_height);
     }
 #endif
+#ifdef HAVE_SCOPEVIDEO
+    scopevideo_line(vicii.raster.current_line);
+#endif
+
     raster_line_emulate(&vicii.raster);
 
     vsync_do_end_of_line();

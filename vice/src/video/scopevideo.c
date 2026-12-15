@@ -10,10 +10,14 @@
  *
  * Lines: one orbit per line of the emulated screen, to the right and back.
  * Rings: concentric circles, the picture inside the outermost one.
+ * Shapes: a game that scopegame.c knows as strokes and ellipses, as in a
+ * vector arcade game; everything else (other games, title screens, VICE's
+ * menu) as lines.
  *
  * UDP, port 5004. "SVU?" (a broadcast until the clock is known) is answered
  * with "SVU!" when the scene is open, else "SVU-". A frame comes as packets
- * of whole orbits, each with the header built in send_frame(). "SVU." ends
+ * of whole orbits, each with the header built in send_frame(), or of shapes
+ * (send_shapes()); the clock follows from one to the other. "SVU." ends
  * the stream. The clock sends a line of statistics every second.
  *
  * The emulation only copies the picture; a thread of its own does the rest.
@@ -66,8 +70,11 @@
 #include "cmdline.h"
 #include "lib.h"
 #include "log.h"
+#include "machine.h"
+#include "mem.h"
 #include "palette.h"
 #include "resources.h"
+#include "scopegame.h"
 #include "scopevideo.h"
 #include "util.h"
 #include "video.h"
@@ -79,6 +86,16 @@
 #define ORBIT_BYTES (STEPS / 8)
 #define HEAD        36
 #define PER_PACKET  22      /* orbits: 36 + 22 * 64 bytes fit into an Ethernet frame */
+
+#define S_HEAD      22
+#define S_BYTES     10
+#define S_PACKET    144     /* shapes: 22 + 144 * 10 bytes */
+#define S_BRIGHT    48      /* beam time per length, in 1/16 of the clock's usual: short strokes get their share */
+#define S_ON        3       /* pictures of a stage until it changes over to shapes, ... */
+#define S_OFF       25      /* ... and without one until it goes back (the last shapes stay) */
+
+#define LINE_FIRST  20      /* raster lines a game's state is read at: before the first sprite ... */
+#define LINE_LAST   251     /* ... to the end of the last row */
 
 #define W_MAX       1024
 #define H_MAX       1024
@@ -94,7 +111,7 @@
 #define REPEAT_MS   60      /* no new picture that long: the last one again, ... */
 #define AGAIN_MS    40      /* ... every so often */
 
-enum { MODE_LINES = 0, MODE_RINGS = 1 };
+enum { MODE_LINES = 0, MODE_RINGS = 1, MODE_SHAPES = 2 };
 
 /* ------------------------------------------------------------------------- */
 /* Shared with the thread, under the lock */
@@ -110,6 +127,8 @@ static struct {
     uint8_t pix[W_MAX * H_MAX]; /* palette indices, w per line */
 } pic;
 static int pic_new;
+static int pic_menu;                /* VICE's menu */
+static scopegame_state_t game;      /* with MODE_SHAPES, what the picture was made from (a bank of 255: nothing) */
 static int quit;
 
 /* Settings; the thread reads them under the lock */
@@ -139,7 +158,68 @@ static int64_t now_ms(void)
 /* ------------------------------------------------------------------------- */
 /* The emulation's side */
 
-void scopevideo_frame(struct video_canvas_s *canvas)
+/* A game moves its characters and sprites while the beam is on its way, so no
+   moment shows the picture as a whole. Every row of characters and every sprite
+   is read at the line where the VIC-II reads it: as it is on the screen */
+static scopegame_state_t beam;
+
+void scopevideo_line(unsigned int line)
+{
+    static int io = -1, ram = -1;
+    uint8_t vic[0x2f];
+    unsigned int i, screen, row;
+
+    if (line < LINE_FIRST || line > LINE_LAST || !running || sv_mode != MODE_SHAPES
+        || (machine_class != VICE_MACHINE_C64SC && machine_class != VICE_MACHINE_C64)) {
+        return;
+    }
+    if (io < 0) {
+        io = mem_bank_from_name("io");
+        ram = mem_bank_from_name("ram");
+    }
+    for (i = 0; i < sizeof vic; i++) {
+        vic[i] = mem_bank_peek(io, (uint16_t)(0xd000 + i), NULL);
+    }
+    if (line == LINE_FIRST) {
+        memset(&beam, 0, sizeof beam);
+        beam.bank = mem_bank_peek(io, 0xdd00, NULL) & 3;
+        for (i = 0; i < sizeof beam.mem; i++) {
+            beam.mem[i] = mem_bank_peek(ram, (uint16_t)(0xc000 + i), NULL);
+        }
+    }
+    if (line == 0x33 + 8 * SCOPEGAME_ROW) {
+        beam.vic[0x11] = vic[0x11];
+        beam.vic[0x16] = vic[0x16];
+        beam.vic[0x18] = vic[0x18];
+    }
+    screen = (unsigned int)(vic[0x18] & 0xf0) << 6;
+    row = (line - 0x30) >> 3;
+    if (line >= 0x30 && row < 25 && (line & 7) == (vic[0x11] & 7u)) {
+        for (i = row * 40; i < (row + 1) * 40; i++) {
+            beam.mem[screen + i] = mem_bank_peek(ram, (uint16_t)(0xc000 + screen + i), NULL);
+        }
+    }
+    for (i = 0; i < 8; i++) {
+        if ((vic[0x15] >> i & 1) && vic[2 * i + 1] == line && !(beam.vic[0x15] >> i & 1)) {
+            unsigned int p = screen + 0x3f8 + i;
+
+            beam.vic[0x15] |= (uint8_t)(1 << i);
+            beam.vic[0x10] |= vic[0x10] & (uint8_t)(1 << i);
+            beam.vic[0x1c] |= vic[0x1c] & (uint8_t)(1 << i);
+            beam.vic[2 * i] = vic[2 * i];
+            beam.vic[2 * i + 1] = vic[2 * i + 1];
+            beam.vic[0x27 + i] = vic[0x27 + i];
+            beam.mem[p] = mem_bank_peek(ram, (uint16_t)(0xc000 + p), NULL);
+        }
+    }
+    if (line == LINE_LAST) {
+        pthread_mutex_lock(&lock);
+        game = beam;
+        pthread_mutex_unlock(&lock);
+    }
+}
+
+void scopevideo_frame(struct video_canvas_s *canvas, int menu)
 {
     const geometry_t *g = canvas->geometry;
     const draw_buffer_t *d = canvas->draw_buffer;
@@ -188,6 +268,7 @@ void scopevideo_frame(struct video_canvas_s *canvas)
         pic.luma[i] = (uint8_t)((299 * p->entries[i].red + 587 * p->entries[i].green
                                  + 114 * p->entries[i].blue) / 1000);
     }
+    pic_menu = menu;
     pic.ms = now_ms();
     pic_new = 1;
     pthread_cond_signal(&wake);
@@ -438,6 +519,39 @@ static void send_frame(const struct sockaddr_in *to, uint32_t no, uint32_t show,
     }
 }
 
+static void send_shapes(const struct sockaddr_in *to, uint32_t no, uint32_t show, int delay,
+                        const scopegame_shape_t *s, int count)
+{
+    uint8_t p[S_HEAD + S_PACKET * S_BYTES];
+    int i, j, k;
+
+    memcpy(p, "SVS1", 4);
+    put32(p + 4, no);
+    put32(p + 8, show);
+    put16(p + 12, (unsigned int)count);
+    put16(p + 18, (unsigned int)delay);
+    put16(p + 20, S_BRIGHT);
+    for (i = 0; i < count; i += S_PACKET) {
+        int n = count - i < S_PACKET ? count - i : S_PACKET;
+
+        put16(p + 14, (unsigned int)i);
+        put16(p + 16, (unsigned int)n);
+        for (j = 0; j < n; j++) {
+            uint8_t *b = p + S_HEAD + j * S_BYTES;
+
+            b[0] = s[i + j].kind;
+            b[1] = s[i + j].mask;
+            for (k = 0; k < 4; k++) {
+                float v = s[i + j].v[k] * 8192.0f;
+
+                v = v < -32767.0f ? -32767.0f : v > 32767.0f ? 32767.0f : v;
+                put16(b + 2 + 2 * k, (unsigned int)lrintf(v) & 0xffff);
+            }
+        }
+        (void)sendto(sock, p, (size_t)(S_HEAD + n * S_BYTES), 0, (const struct sockaddr *)to, sizeof *to);
+    }
+}
+
 static void ask(const struct sockaddr_in *to)
 {
     (void)sendto(sock, "SVU?", 4, 0, (const struct sockaddr *)to, sizeof *to);
@@ -470,11 +584,13 @@ static void *scopevideo_thread(void *arg)
     int known = 0, open = 0, told = 0;  /* the clock: address known, VIDEO open, logged */
     int64_t heard = 0, asked = -ASK_MS, sent = 0, now;
     uint32_t no = 0;
-    int i;
+    static scopegame_state_t state;
+    static scopegame_shape_t found[SCOPEGAME_MAX], shown[SCOPEGAME_MAX];
+    int i, nshown = 0, as_shapes = 0, streak = 0;   /* streak: pictures that want the other kind */
 
     memset(&clock_addr, 0, sizeof clock_addr);
     for (;;) {
-        int fresh, stop, mode, phase, delay, have = 0;
+        int fresh, stop, mode, phase, delay, menu, have = 0;
         int64_t made;
         struct in_addr fixed;
         struct timespec until;
@@ -506,9 +622,13 @@ static void *scopevideo_thread(void *arg)
             inet_pton(AF_INET, sv_address, &fixed);
         }
         made = fresh ? pic.ms : now;
+        menu = pic_menu;
+        if (fresh && mode == MODE_SHAPES && !menu) {
+            state = game;
+        }
         if (open && !stop && pic.w > 0 && (fresh || (now - pic.ms >= REPEAT_MS && now - sent >= AGAIN_MS))) {
             have = 1;
-            enc_setup(mode, phase);
+            enc_setup(mode == MODE_SHAPES ? MODE_LINES : mode, phase);
             enc_light(sv_gamma, sv_contrast);
         }
         pthread_mutex_unlock(&lock);
@@ -516,9 +636,28 @@ static void *scopevideo_thread(void *arg)
         if (stop) {
             break;
         }
+        if (mode != MODE_SHAPES || menu) {
+            as_shapes = streak = 0;
+        } else if (fresh) {
+            int count = scopegame_shapes(&state, found, SCOPEGAME_MAX);
+
+            streak = (count > 0) != as_shapes ? streak + 1 : 0;
+            if (streak >= (as_shapes ? S_OFF : S_ON)) {
+                as_shapes = !as_shapes;
+                streak = 0;
+            }
+            if (count > 0) {
+                memcpy(shown, found, (size_t)count * sizeof found[0]);
+                nshown = count;
+            }
+        }
         if (have) {
-            encode();
-            send_frame(&clock_addr, no++, (uint32_t)(made + delay), delay);
+            if (as_shapes) {
+                send_shapes(&clock_addr, no++, (uint32_t)(made + delay), delay, shown, nshown);
+            } else {
+                encode();
+                send_frame(&clock_addr, no++, (uint32_t)(made + delay), delay);
+            }
             sent = now;
         }
 
@@ -607,6 +746,7 @@ static int scopevideo_start(void)
     quit = 0;
     pic_new = 0;
     pic.w = 0;
+    game.bank = 255;
     the_canvas = NULL;
     if (pthread_create(&thread, NULL, scopevideo_thread, NULL) != 0) {
         log_error(sv_log, "No thread");
@@ -668,7 +808,7 @@ static int set_locked(int *what, int val, int min, int max)
 
 static int set_mode(int val, void *param)
 {
-    return set_locked(&sv_mode, val, MODE_LINES, MODE_RINGS);
+    return set_locked(&sv_mode, val, MODE_LINES, MODE_SHAPES);
 }
 
 static int set_phase(int val, void *param)
@@ -745,7 +885,7 @@ static const cmdline_option_t cmdline_options[] =
       NULL, "Don't send the picture to the oscilloscope clock" },
     { "-scopevideomode", SET_RESOURCE, CMDLINE_ATTRIB_NEED_ARGS,
       NULL, NULL, "ScopeVideoMode", NULL,
-      "<mode>", "How the oscilloscope clock draws the picture (0: lines, 1: rings)" },
+      "<mode>", "How the oscilloscope clock draws the picture (0: lines, 1: rings, 2: games it knows as shapes)" },
     { "-scopevideoaddress", SET_RESOURCE, CMDLINE_ATTRIB_NEED_ARGS,
       NULL, NULL, "ScopeVideoAddress", NULL,
       "<IP>", "IP address of the oscilloscope clock (default: found by a broadcast)" },

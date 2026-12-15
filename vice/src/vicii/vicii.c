@@ -70,6 +70,7 @@
 #include "raster-sprite-status.h"
 #include "raster-sprite.h"
 #include "resources.h"
+#include "scopevideo.h"
 #include "screenshot.h"
 #include "types.h"
 #include "vicii-cmdline-options.h"
@@ -1239,6 +1240,10 @@ void vicii_raster_draw_alarm_handler(CLOCK offset, void *data)
     vicii.raster.xsmooth_shift_left = 0;
 
     vicii_sprites_reset_xshift();
+
+#ifdef HAVE_SCOPEVIDEO
+    scopevideo_line(vicii.raster.current_line);
+#endif
 
     raster_line_emulate(&vicii.raster);
 

@@ -4305,7 +4305,9 @@ Boolean specifying whether to send the picture.
 
 @vindex ScopeVideoMode
 @item ScopeVideoMode
-Integer specifying how it is drawn. (0: lines, 1: rings)
+Integer specifying how it is drawn. (0: lines, 1: rings, 2: shapes: a game
+it knows, at present The Great Giana Sisters, is drawn as strokes and
+ellipses like a vector arcade game, everything else as lines)
 
 @vindex ScopeVideoAutoContrast
 @item ScopeVideoAutoContrast
@@ -4338,7 +4340,7 @@ Send the picture to the oscilloscope clock, or don't (@code{ScopeVideo=1}, @code
 
 @findex -scopevideomode
 @item -scopevideomode <mode>
-Draw it as lines (0) or rings (1) (@code{ScopeVideoMode}).
+Draw it as lines (0), rings (1) or shapes (2) (@code{ScopeVideoMode}).
 
 @findex -scopevideoautocontrast, +scopevideoautocontrast
 @item -scopevideoautocontrast

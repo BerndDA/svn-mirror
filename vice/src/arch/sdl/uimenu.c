@@ -1891,7 +1891,7 @@ void sdl_ui_refresh(void)
 {
 #ifdef HAVE_SCOPEVIDEO
     if (machine_class != VICE_MACHINE_VSID) {
-        scopevideo_frame(sdl_active_canvas);
+        scopevideo_frame(sdl_active_canvas, 1);
     }
 #endif
     video_canvas_refresh_all(sdl_active_canvas);

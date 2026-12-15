@@ -87,6 +87,11 @@ static const ui_menu_entry_t scopevideo_menu[] = {
         .callback = radio_ScopeVideoMode_callback,
         .data     = (ui_callback_data_t)1
     },
+    {   .string   = "Shapes (games it knows)",
+        .type     = MENU_ENTRY_RESOURCE_RADIO,
+        .callback = radio_ScopeVideoMode_callback,
+        .data     = (ui_callback_data_t)2
+    },
     SDL_MENU_ITEM_SEPARATOR,
 
     {   .string   = "Automatic contrast",

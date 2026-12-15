@@ -121,7 +121,7 @@ void raster_canvas_handle_end_of_frame(raster_t *raster)
     }
 
 #ifdef HAVE_SCOPEVIDEO
-    scopevideo_frame(raster->canvas);
+    scopevideo_frame(raster->canvas, 0);
 #endif
 
     if (raster->dont_cache) {
