@@ -38,6 +38,8 @@
 #define PI 3.14159265358979f
 
 #define SCALE  0.0135f          /* picture units per pixel */
+#define TITLE_SCALE 0.0092f     /* the title's: three or four of its letters at a time */
+#define TITLE_CY 112.0f         /* and the pixel line in the middle */
 #define GROUND_Y (-0.8f)        /* the ground's surface, pixel line 176 */
 #define AHEAD  22.0f            /* pixels the view is ahead of the hero */
 #define EDGE   1.3f             /* the round screen */
@@ -50,7 +52,7 @@ static struct {
     scopegame_shape_t *s;
     int n, max, part;
     float ox, oy;               /* where the part being drawn is */
-    float cx, cy;               /* the view's middle */
+    float cx, cy, scale;        /* the view's middle, picture units per pixel */
 } li;
 
 static void add(int kind, int mask, float a, float b, float c, float d)
@@ -68,8 +70,8 @@ static void add(int kind, int mask, float a, float b, float c, float d)
     }
 }
 
-static float ux(float x) { return (x + li.ox - li.cx) * SCALE; }
-static float uy(float y) { return (li.cy - y - li.oy) * SCALE; }
+static float ux(float x) { return (x + li.ox - li.cx) * li.scale; }
+static float uy(float y) { return (li.cy - y - li.oy) * li.scale; }
 
 static void unit_line(float x1, float y1, float x2, float y2)
 {
@@ -136,7 +138,7 @@ static void ellipse(float cx, float cy, float rx, float ry, int mask)
         over |= i < 16 && (mask >> (i >> 1) & 1) && hypotf(x[i], y[i]) > EDGE;
     }
     if (!over || li.part == SCOPEGAME_BACK) {     /* (the background may lose an octant at the edge) */
-        add(SCOPEGAME_ELLIPSE, mask, ux(cx), uy(cy), rx * SCALE, ry * SCALE);
+        add(SCOPEGAME_ELLIPSE, mask, ux(cx), uy(cy), rx * li.scale, ry * li.scale);
         return;
     }
     for (i = 0; i < 16; i++) {  /* over the edge whole octants would go: as strokes */
@@ -653,13 +655,15 @@ static void owl(void)
 
 /* The screen's characters */
 static const uint8_t *gs_screen, *gs_glyphs;
+static int gs_top;              /* the first row of the level: above it is text */
 
-static int g(int x, int y) { return x < 0 || x >= 40 || y < 2 || y >= 25 ? 0 : gs_screen[y * 40 + x]; }
+static int g(int x, int y) { return x < 0 || x >= 40 || y < gs_top || y >= 25 ? 0 : gs_screen[y * 40 + x]; }
 static int is_ground(int c) { return (c >= 0x3a && c <= 0x42) || (c >= 0x79 && c <= 0x7e); }
 static int is_pipe(int c)   { return c >= 0x5d && c <= 0x6b; }
 static int is_bridge(int c) { return c == 0x52 || c == 0x53; }
 static int is_block(int c)  { return (c >= 0x43 && c <= 0x51) || c == 0xea || c == 0xeb || c == 0xf2; }
 static int is_broken(int c) { return (c >= 0x1c && c <= 0x2f) || (c >= 0x86 && c <= 0x8e); }
+static int is_column(int c) { return (c >= 0x57 && c <= 0x5a) || (c >= 0x76 && c <= 0x78) || c == 0xa0 || c == 0xc7 || (c >= 0xe7 && c <= 0xe9); }
 static int is_spark(int c)  { return c >= 0xf3 && c <= 0xf9; }
 static int is_water(int c)  { return (c >= 0xd0 && c <= 0xd3) || c == 0x8f; }   /* foam, the deep; at the bottom of a pit */
 static int is_deadly(int c) { return (c >= 0x72 && c <= 0x75) || (c >= 0xa1 && c <= 0xa5) || (c >= 0xec && c <= 0xf1); }  /* pins, cones, fire */
@@ -667,7 +671,7 @@ static int is_deadly(int c) { return (c >= 0x72 && c <= 0x75) || (c >= 0xa1 && c
 static int has_rule(int c)
 {
     return !c || is_ground(c) || is_pipe(c) || is_bridge(c) || is_block(c) || is_spark(c) || is_broken(c) || is_water(c) || is_deadly(c)
-           || (c >= 0xa6 && c <= 0xcf) || (c >= 0xda && c <= 0xe3);
+           || (gs_top > 2 && is_column(c)) || (c >= 0xa6 && c <= 0xcf) || (c >= 0xda && c <= 0xe3);
 }
 
 static uint8_t drawn[26][41];   /* the characters of the blocks found */
@@ -688,7 +692,7 @@ static int block(int x, int y, int *kind)
 {
     int c = g(x, y), d = g(x + 1, y);
 
-    if (x > 39 || drawn[y][x]) {
+    if (x > 39 || drawn[y][x] || gs_top > 2) {          /* (the title's are letters()') */
         return 0;
     }
     *kind = c == 0x43 ? BRICK : c == 0x46 ? GOLD : STONE;
@@ -819,7 +823,7 @@ static int is_other(int x, int y)
 {
     int c = g(x, y);
 
-    return !has_rule(c) || (is_block(c) && !drawn[y][x]);
+    return !has_rule(c) || (is_block(c) && !drawn[y][x] && gs_top == 2);
 }
 
 /* Water: waves that roll slowly to the left, and broken ones below. Their place is the level's, so they
@@ -837,7 +841,7 @@ static void water(void)
             float u = 0.0f, v = 0.0f, a;
             int deep = g(x, y) == 0xd3;
 
-            if (!is_water(g(x, y))) {
+            if (!is_water(g(x, y)) || (deep && gs_top > 2)) {   /* (the title's are too small for two waves) */
                 continue;
             }
             for (e = x; is_water(g(e + 1, y)); e++) {
@@ -1161,7 +1165,7 @@ static void plants(void)
 {
     int x, y, w, h, n;
 
-    for (y = 10; y < 24; y++) {
+    for (y = gs_top > 2 ? gs_top : 10; y < 24; y++) {
         for (x = 0; x < 40; x++) {
             int c = g(x, y), d = g(x + 1, y);
             float X = x * 8.0f, Y = y * 8.0f;
@@ -1219,6 +1223,106 @@ static void stones(void)
     }
 }
 
+/* The title: THE GREAT GIANA SISTERS, letters as high as houses, rolls by over a landscape, all of it made of the
+   stages' characters. Only the columns that are its I's are its own */
+
+static int in_letter(int x, int y) { return x >= 0 && x < 40 && is_block(g(x, y)) && !drawn[y][x]; }
+
+/* A letter: its outline bright, the joints of its stones and bricks dim, or its holes would look like stones */
+static void letters(void)
+{
+    int x, y, e;
+
+    li.part = SCOPEGAME_FIELD;
+    for (y = gs_top; y < 19; y++) {
+        for (x = 0; x < 40; x++) {
+            for (e = x; e < 40 && in_letter(e, y) != in_letter(e, y - 1); e++) {
+            }
+            if (e > x) {
+                line(x * 8, y * 8, e * 8, y * 8);
+                x = e;
+            }
+        }
+    }
+    for (x = 1; x < 40; x++) {
+        for (y = gs_top; y < 19; y++) {
+            for (e = y; e < 19 && in_letter(x, e) != in_letter(x - 1, e); e++) {
+            }
+            if (e > y) {
+                line(x * 8, y * 8, x * 8, e * 8);
+                y = e;
+            }
+        }
+    }
+    li.part = SCOPEGAME_BACK;
+    for (y = gs_top; y < 19; y++) {
+        for (x = 0; x < 40; x++) {
+            int c = g(x, y);
+
+#define JOINT(x) (in_letter(x, y) && in_letter(x, y - 1) && (g(x, y) < 0x4f || g(x, y) > 0x51))
+            for (e = x; e < 40 && JOINT(e); e++) {              /* under the row above */
+            }
+            if (e > x && !JOINT(x - 1)) {
+                dim_line(x * 8, y * 8, (e - x) * 8, 0);
+            }
+            if (!in_letter(x, y)) {
+                continue;
+            }
+            if (c == 0x4c && in_letter(x - 1, y)) {
+                dim_line(x * 8, y * 8, 0, 16);
+            } else if (c == 0x43 && (g(x + 1, y) == 0xeb || g(x + 1, y + 1) == 0x44) && in_letter(x - 1, y) && (y & 1)) {
+                dim_line(x * 8, y * 8, 0, 8);
+            } else if (c == 0x43 && !(y & 1)) {
+                dim_line(x * 8 + 12, y * 8, 0, 8);
+            }
+        }
+    }
+}
+
+static void columns(void)
+{
+    int x, y, e, i;
+
+    for (y = gs_top; y < 19; y++) {
+        for (x = -2; x < 40; x++) {
+            if (g(x, y) == 0x58 || (x < 0 && g(x + 2, y) == 0x59) || (x == -1 && g(0, y) == 0x5a)) {
+                float X = x * 8.0f, Y = y * 8.0f;
+
+                for (i = x < 0 ? 0 : x; i < x + 3 && i < 40; i++) {
+                    drawn[y + 1][i] = 1;                        /* (its capital is a brick) */
+                }
+                i = x < 0 ? 0 : x;
+                for (e = y + 2; e < 25 && is_column(g(i, e)); e++) {
+                }
+                li.part = SCOPEGAME_FIELD;
+                ellipse(X + 12, Y - 4, 4, 4, 0xff);             /* a ball on top, the capital, the shaft */
+                PATH(X, Y + 8, X + 4, Y, X + 20, Y, X + 24, Y + 8, X, Y + 8);
+                PATH(X + 2, Y + 8, X + 2, e * 8, X + 22, e * 8, X + 22, Y + 8);
+                li.part = SCOPEGAME_BACK;                       /* it's twisted */
+                for (i = y * 8 + 20; i + 4 < e * 8; i += 12) {
+                    line(X + 2, i, X + 22, i - 8);
+                }
+            }
+        }
+    }
+}
+
+static const uint8_t press[] = { 0x10, 0x12, 0x05, 0x13, 0x13 };    /* "PRESS 1 FOR ONE ..." */
+
+static void title(void)
+{
+    gs_top = 5;
+    li.cx = 160.0f;
+    li.cy = TITLE_CY;
+    li.scale = TITLE_SCALE;
+    li.part = SCOPEGAME_FIELD;
+    playfield();
+    memset(drawn, 0, sizeof drawn);
+    columns();
+    letters();
+    plants();                   /* (dim, as the joints) */
+}
+
 static int digits(const uint8_t *s) { return s[0] >= '0' && s[0] <= '9' && s[1] >= '0' && s[1] <= '9'; }
 
 static int giana_sisters(const scopegame_state_t *st)
@@ -1226,10 +1330,11 @@ static int giana_sisters(const scopegame_state_t *st)
     static float hero_x = 150.0f;
     const uint8_t *row = st->mem + GS_SCREEN + 40, *ptr = st->mem + GS_SCREEN + 0x3f8;
     uint32_t hash = 2166136261u;
-    int i, x, y;
+    int i, x, y, at_title = !memcmp(st->mem + GS_SCREEN + 2, press, sizeof press);
 
     /* The game: its screen, the one pose of Giana's that is never swapped. A stage: the numbers in the status line */
-    if (st->bank != 0 || (st->vic[0x18] & 0xf0) != 0x20 || !digits(row + 21) || !digits(row + 29) || !digits(row + 35)) {
+    if (st->bank != 0 || (st->vic[0x18] & 0xf0) != 0x20
+        || (!at_title && (!digits(row + 21) || !digits(row + 29) || !digits(row + 35)))) {
         return 0;
     }
     for (i = (GS_POSE_END - 3) * 64; i < GS_POSE_END * 64; i++) {
@@ -1243,6 +1348,14 @@ static int giana_sisters(const scopegame_state_t *st)
 
     gs_screen = st->mem + GS_SCREEN;
     gs_glyphs = st->mem;
+    if (at_title) {
+        li.ox = (float)(st->vic[0x16] & 7);
+        li.oy = 0.0f;
+        title();
+        return 1;
+    }
+    gs_top = 2;
+    li.scale = SCALE;
     li.cy = 176.0f + GROUND_Y / SCALE;
 #define SPRITE_ON(i) (st->vic[0x15] >> (i) & 1)
 #define SPRITE_X(i)  (st->vic[2 * (i)] + ((st->vic[0x10] >> (i) & 1) << 8) - 24)
