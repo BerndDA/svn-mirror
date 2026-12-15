@@ -135,7 +135,7 @@ static void ellipse(float cx, float cy, float rx, float ry, int mask)
         y[i] = uy(cy - ry * sinf(i * PI / 8.0f));
         over |= i < 16 && (mask >> (i >> 1) & 1) && hypotf(x[i], y[i]) > EDGE;
     }
-    if (!over) {
+    if (!over || li.part == SCOPEGAME_BACK) {     /* (the background may lose an octant at the edge) */
         add(SCOPEGAME_ELLIPSE, mask, ux(cx), uy(cy), rx * SCALE, ry * SCALE);
         return;
     }
@@ -696,13 +696,9 @@ static int block(int x, int y, int *kind)
            : c == 0x4c && d == 0x4d ? 3 : c == 0x4c && (d == 0x4e || x == 39) ? 2 : 0;
 }
 
-static void diamond(float x, float y, float r, int cross)
+static void diamond(float x, float y, float rx, float ry)
 {
-    PATH(x, y - r, x + r, y, x, y + r, x - r, y, x, y - r);
-    if (cross) {
-        line(x, y - r, x, y + r);
-        line(x - r, y, x + r, y);
-    }
+    PATH(x, y - ry, x + rx, y, x, y + ry, x - rx, y, x, y - ry);
 }
 
 /* A brick that breaks. The game shows a picture for 4 frames each: cracks ($1C), a lump ($22), a boulder ($28).
@@ -716,7 +712,8 @@ static void diamond(float x, float y, float r, int cross)
 typedef struct broken_s { float x, y; uint8_t age; } broken_t;  /* where it's drawn; frames since the first crack */
 static broken_t broken[2][BROKEN];
 static int broken_n[2], broken_now;
-static float scroll_was, scrolled;      /* the level has gone this far to the left: in the last frame */
+static float scroll_was, scrolled;      /* the level has gone this far to the left: in the last frame, */
+static int level_at;                    /* and altogether */
 
 static void rubble(float x, float y, int age)      /* x, y: its middle */
 {
@@ -923,6 +920,55 @@ static void deadly(void)
     }
 }
 
+/* What the game moves by changing the characters, in steps. Here it glides from one to the next.
+   The star in a gold block opens and closes: the rows its middle is high. A dark ring grows in the crystals,
+   from the middle to the edge, where it's gone for a moment: the first gap in their middle row */
+static float star_high = 3.0f, glint, spin;
+
+static float glide(float from, float to, float most)
+{
+    return to - from > most ? from + most : to - from < -most ? from - most : to;
+}
+
+static void twinkle(void)
+{
+    int i, n = 0;
+    float to;
+
+    for (i = 2; i < 8; i++) {           /* ($47, below the block's rim: yellow in the middle) */
+        n += (gs_glyphs[0x47 * 8 + i] & 0x3c) == 0x3c;
+    }
+    star_high = glide(star_high, 0.8f + 1.3f * (n > 0 ? n - 1 : 0), 0.15f);
+
+    for (i = 0; i < 8 && (gs_glyphs[0xa6 * 8 + 7] >> (7 - i) & 1); i++) {
+    }
+    to = i < 8 ? 8.0f - i : 9.0f;       /* (the crystal's middle is at its right edge) */
+    glint = glint > to + 2.5f ? 0.0f : glint < to ? glide(glint, to > 8.0f ? 8.0f : to, 0.11f) : glint;
+    spin += 0.2f;
+    spin = spin > PI ? spin - PI : spin;
+}
+
+/* A gold block that was hit flashes while its crystal flies up and down, until it is a smooth one */
+static int hit(int x, int y)
+{
+    int i;
+
+    for (i = 1; i < 5; i++) {
+        if (g(x + 1, y - i) == 0xf7) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void star(float x, float y, float w, float h)
+{
+    ellipse(x - w, y - h, w, h, 0x30);
+    ellipse(x + w, y - h, w, h, 0xc0);
+    ellipse(x + w, y + h, w, h, 0x03);
+    ellipse(x - w, y + h, w, h, 0x0c);
+}
+
 static void playfield(void)
 {
     int x, y, e, w, i, kind, next;
@@ -930,8 +976,10 @@ static void playfield(void)
     memset(drawn, 0, sizeof drawn);
     scrolled = (float)((int)(scroll_was - li.ox) & 7);  /* it only goes to the left, less than a character */
     scroll_was = li.ox;
+    level_at = (level_at + (int)scrolled) & 0xffff;
     water();
     deadly();
+    twinkle();
 
     /* Ground: its surface as one stroke from gap to gap, the edges of a gap down to the bottom */
     for (y = 2; y < 25; y++) {
@@ -984,7 +1032,13 @@ static void playfield(void)
                         wall = -1;
                     }
                 } else if (kind == GOLD) {
-                    ellipse(e * 8 + 12, y * 8 + 8, 6, 3.2f, 0xff);
+                    if (hit(e, y)) {            /* twice as bright, and a frame that shines inside */
+                        PATH(e * 8, y * 8, right, y * 8, right, y * 8 + 16, e * 8, y * 8 + 16, e * 8, y * 8);
+                        PATH(e * 8 + 2, y * 8 + 2, right - 2, y * 8 + 2, right - 2, y * 8 + 14, e * 8 + 2, y * 8 + 14, e * 8 + 2, y * 8 + 2);
+                        star(e * 8 + 12, y * 8 + 8, 8.5f, 5.5f);
+                    } else {
+                        star(e * 8 + 12, y * 8 + 8, 7.5f, star_high);
+                    }
                 }
             }
             if (from >= 0) {
@@ -1016,14 +1070,12 @@ static void playfield(void)
                 PATH(X, Y, X + 3, Y + 3);
                 PATH(X + 4, Y + 4, X + 8, Y + 1);
             } else if (c == 0xa6) {
-                diamond(X + 8, Y + 8, 8, 1);
+                diamond(X + 8, Y + 8, 8, 8);
+                if (glint > 0.8f) {
+                    diamond(X + 8, Y + 8, glint, glint);
+                }
             } else if (c == 0xf7) {                             /* a crystal out of a block ($F8: a block nobody sees) */
-                diamond(X + 4, Y + 4, 4, 0);
-            } else if (c == 0xb4) {                             /* a mushroom */
-                ellipse(X + 16, Y + 8, 16, 7.5f, 0x0f);
-                line(X, Y + 8, X + 32, Y + 8);
-                line(X + 11, Y + 8, X + 12, Y + 24);
-                line(X + 21, Y + 8, X + 20, Y + 24);
+                diamond(X + 4, Y + 4, 0.6f + 3.4f * fabsf(cosf(spin)), 4);   /* it turns */
             }
         }
     }
@@ -1062,6 +1114,106 @@ static void playfield(void)
             if (e > y) {
                 line(x * 8, y * 8, x * 8, e * 8);
                 y = e;
+            }
+        }
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* The background, dim: what Giana walks in front of, and the stones of big walls. At least one orbit has to be
+   spent on a stroke, which makes a short one bright; so a short one is the quick middle of a longer orbit */
+
+static void dim_line(float x, float y, float w, float h)        /* to the right or down */
+{
+    if (w > 14.0f || h > 14.0f) {
+        line(x, y, x + w, y + h);
+    } else if (w > 0.0f) {
+        ellipse(x + w / 2, y, w * 0.707f, 0.01f, 0x06);
+    } else {
+        ellipse(x, y + h / 2, 0.01f, h * 0.707f, 0x81);
+    }
+}
+
+#define SKY_DOWN 22             /* where the clouds are in the game would be over the round screen's edge */
+
+static void clouds(void)
+{
+    int x, y, e;
+
+    for (y = 2; y < 5; y++) {
+        for (x = 0; x < 40; x++) {
+            if (gs_screen[y * 40 + x] == 0xda) {
+                float X = x * 8.0f, Y = y * 8.0f + SKY_DOWN, s;
+
+                for (e = x + 1; e < 40 && gs_screen[y * 40 + e] != 0xde; e++) {
+                }
+                s = (e + 1 - x) / 4.0f;
+                ellipse(X + 7 * s, Y + 10, 6.5f * s, 5, 0xc3);          /* three puffs and a flat belly */
+                ellipse(X + 15 * s, Y + 7, 7.5f * s, 6.5f, 0x07);
+                ellipse(X + 24 * s, Y + 9, 7 * s, 5.5f, 0x3e);
+                ellipse(X + 15 * s, Y + 12, 10 * s, 3, 0x60);
+            }
+        }
+    }
+}
+
+static void plants(void)
+{
+    int x, y, w, h, n;
+
+    for (y = 10; y < 24; y++) {
+        for (x = 0; x < 40; x++) {
+            int c = g(x, y), d = g(x + 1, y);
+            float X = x * 8.0f, Y = y * 8.0f;
+
+            if (c == 0xca) {                                    /* a bush like a hill, small or big */
+                int big = g(x, y + 1) == 0xab;
+                float m = X + 8, b = Y + (big ? 24 : 16), s = big ? 1.6f : 1.0f;
+
+                ellipse(m, b, 14 * s, 14.5f * s, 0x0f);
+                ellipse(m - 14 * s, b, 9 * s, 7 * s, 0x03);
+                ellipse(m + 14 * s, b, 9 * s, 7 * s, 0x0c);
+            } else if (c == 0xaa && d == 0xae) {                /* a round one on its stem */
+                for (w = 2; w < 8 && g(x + w, y) == 0xae; w++) {
+                }
+                w = (w + 1) * 8;
+                ellipse(X + w * 0.5f, Y + 10.5f, w * 0.5f - 1, 10, 0x9f);
+                dim_line(X + w * 0.5f, Y + 14, 0, 10);
+            } else if (c == 0xbe && d == 0xbf) {                /* a tree */
+                h = g(x, y + 1) == 0xc1 ? 24 : 16;
+                for (n = 0; g(x + 1, y + h / 8 + n) == 0xc6; n++) {
+                }
+                ellipse(X + 12, Y + h * 0.5f, 11.5f, h * 0.5f, 0xff);
+                dim_line(X + 9, Y + h, 0, n * 8);
+                dim_line(X + 15, Y + h, 0, n * 8);
+            } else if (c == 0xb4) {                             /* a mushroom */
+                ellipse(X + 16, Y + 8, 16, 7.5f, 0x0f);
+                dim_line(X, Y + 8, 32, 0);
+                dim_line(X + 11.5f, Y + 8, 0, 16);
+                dim_line(X + 20.5f, Y + 8, 0, 16);
+            }
+        }
+    }
+}
+
+/* The walls and ceilings that are an outline: some of their stones */
+static void stones(void)
+{
+    int x, y;
+
+    for (y = 5; y < 25; y++) {
+        for (x = 0; x < 39; x++) {
+            int c = g(x, y), at = (x * 8 + (int)li.ox + level_at) >> 3;
+
+            if ((c == 0x83 && g(x + 1, y) == 0x84) || (c == 0x9b && g(x + 1, y) == 0x9c)) {
+                uint32_t r = ((uint32_t)at * 73856093u ^ (uint32_t)y * 19349663u) * 2654435761u;
+
+                if (r >> 29 < 2) {
+                    dim_line(x * 8, y * 8, 16, 0);
+                    dim_line(x * 8, y * 8 + 8, 16, 0);
+                    dim_line(x * 8, y * 8, 0, 8);
+                    dim_line(x * 8 + 16, y * 8, 0, 8);
+                }
             }
         }
     }
@@ -1133,6 +1285,11 @@ static int giana_sisters(const scopegame_state_t *st)
     li.oy = 0.0f;
     li.part = SCOPEGAME_FIELD;
     playfield();
+    li.part = SCOPEGAME_BACK;
+    stones();
+    plants();
+    li.ox = (float)(st->sky & 7);
+    clouds();
     return 1;
 }
 

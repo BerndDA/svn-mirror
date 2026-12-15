@@ -91,6 +91,7 @@
 #define S_BYTES     10
 #define S_PACKET    144     /* shapes: 22 + 144 * 10 bytes */
 #define S_BRIGHT    48      /* beam time per length, in 1/16 of the clock's usual: short strokes get their share */
+#define S_DIM       0x80    /* in a shape's kind: the background, which the clock draws dim */
 #define S_ON        3       /* pictures of a stage until it changes over to shapes, ... */
 #define S_OFF       25      /* ... and without one until it goes back (the last shapes stay) */
 
@@ -186,6 +187,9 @@ void scopevideo_line(unsigned int line)
         for (i = 0; i < sizeof beam.mem; i++) {
             beam.mem[i] = mem_bank_peek(ram, (uint16_t)(0xc000 + i), NULL);
         }
+    }
+    if (line == 0x33 + 8 * SCOPEGAME_SKY) {
+        beam.sky = vic[0x16];
     }
     if (line == 0x33 + 8 * SCOPEGAME_ROW) {
         beam.vic[0x11] = vic[0x11];
@@ -539,7 +543,7 @@ static void send_shapes(const struct sockaddr_in *to, uint32_t no, uint32_t show
         for (j = 0; j < n; j++) {
             uint8_t *b = p + S_HEAD + j * S_BYTES;
 
-            b[0] = s[i + j].kind;
+            b[0] = (uint8_t)(s[i + j].kind | (s[i + j].part == SCOPEGAME_BACK ? S_DIM : 0));
             b[1] = s[i + j].mask;
             for (k = 0; k < 4; k++) {
                 float v = s[i + j].v[k] * 8192.0f;
