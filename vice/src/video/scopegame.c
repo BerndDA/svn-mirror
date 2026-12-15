@@ -652,7 +652,7 @@ static void owl(void)
 }
 
 /* The screen's characters */
-static const uint8_t *gs_screen;
+static const uint8_t *gs_screen, *gs_glyphs;
 
 static int g(int x, int y) { return x < 0 || x >= 40 || y < 2 || y >= 25 ? 0 : gs_screen[y * 40 + x]; }
 static int is_ground(int c) { return (c >= 0x3a && c <= 0x42) || (c >= 0x79 && c <= 0x7e); }
@@ -662,10 +662,11 @@ static int is_block(int c)  { return (c >= 0x43 && c <= 0x51) || c == 0xea || c 
 static int is_broken(int c) { return (c >= 0x1c && c <= 0x2f) || (c >= 0x86 && c <= 0x8e); }
 static int is_spark(int c)  { return c >= 0xf3 && c <= 0xf9; }
 static int is_water(int c)  { return (c >= 0xd0 && c <= 0xd3) || c == 0x8f; }   /* foam, the deep; at the bottom of a pit */
+static int is_deadly(int c) { return (c >= 0x72 && c <= 0x75) || (c >= 0xa1 && c <= 0xa5) || (c >= 0xec && c <= 0xf1); }  /* pins, cones, fire */
 /* (empty, bushes, clouds: not drawn; crystals A6 - A9, mushrooms B4 - BD) */
 static int has_rule(int c)
 {
-    return !c || is_ground(c) || is_pipe(c) || is_bridge(c) || is_block(c) || is_spark(c) || is_broken(c) || is_water(c)
+    return !c || is_ground(c) || is_pipe(c) || is_bridge(c) || is_block(c) || is_spark(c) || is_broken(c) || is_water(c) || is_deadly(c)
            || (c >= 0xa6 && c <= 0xcf) || (c >= 0xda && c <= 0xe3);
 }
 
@@ -860,6 +861,68 @@ static void water(void)
     }
 }
 
+/* How high a character is filled, in the columns of mask */
+static int filled(int c, int mask)
+{
+    int i;
+
+    for (i = 0; i < 8 && !(gs_glyphs[c * 8 + i] & mask); i++) {
+    }
+    return 8 - i;
+}
+
+/* What kills, besides water. The game changes the characters of the pins, which rise and sink, and of the
+   fire: what counts is how high they are now */
+static void deadly(void)
+{
+    static const uint8_t pin[5][3] = {          /* character, columns, middle */
+        { 0x72, 0xff, 7 }, { 0x73, 0xe0, 19 }, { 0x73, 0x03, 31 }, { 0x74, 0x0e, 43 }, { 0x75, 0xff, 56 }
+    };
+    int x, y, i, j;
+
+    for (y = 2; y < 24; y++) {
+        for (x = 0; x < 40; x++) {
+            int c = g(x, y), X = x * 8, Y = y * 8;
+
+            if (c == 0x72) {
+                for (i = 0; i < 5; i++) {
+                    int h = filled(pin[i][0], pin[i][1]);
+                    float m = X + pin[i][2] * 0.5f;
+
+                    if (h) {
+                        PATH(m - 2.2f, Y + 8, m, Y + 8 - h, m + 2.2f, Y + 8);
+                    }
+                }
+            } else if (c == 0xec) {             /* three tongues, as high as the game's, curved to their tips */
+                float px = X + 1.5f, py = Y + 11.0f;
+
+                for (i = 0; i < 3; i++) {
+                    int top = 0, at = 11 * i + 5;
+                    float tx, ty, qx = X + 11.0f * i + 10.5f, qy = Y + (i < 2 ? 11.5f : 11.0f);
+
+                    for (j = 11 * i; j < 11 * i + 10; j++) {
+                        int h = filled(j < 8 ? 0xec : j < 24 ? 0xed : 0xee, 0x80 >> (j & 7));
+
+                        if (h > top) {
+                            top = h;
+                            at = j;
+                        }
+                    }
+                    tx = X + at + 0.5f;
+                    ty = Y + 6.0f - top;
+                    PATH(px, py, px + (tx - px) * 0.3f, py + (ty - py) * 0.6f, tx, ty,
+                         qx + (tx - qx) * 0.3f, qy + (ty - qy) * 0.5f, qx, qy);
+                    px = qx;
+                    py = qy;
+                }
+                PATH(px, py, X + 27, Y + 16, X + 5, Y + 16, X + 1.5f, Y + 11);
+            } else if (c == 0xa2 && g(x + 1, y) == 0xa3) {      /* a cone: its top; three characters high */
+                PATH(X + 8, Y, X + 20, Y + 24, X - 4, Y + 24, X + 8, Y);
+            }
+        }
+    }
+}
+
 static void playfield(void)
 {
     int x, y, e, w, i, kind, next;
@@ -868,6 +931,7 @@ static void playfield(void)
     scrolled = (float)((int)(scroll_was - li.ox) & 7);  /* it only goes to the left, less than a character */
     scroll_was = li.ox;
     water();
+    deadly();
 
     /* Ground: its surface as one stroke from gap to gap, the edges of a gap down to the bottom */
     for (y = 2; y < 25; y++) {
@@ -953,7 +1017,7 @@ static void playfield(void)
                 PATH(X + 4, Y + 4, X + 8, Y + 1);
             } else if (c == 0xa6) {
                 diamond(X + 8, Y + 8, 8, 1);
-            } else if (c == 0xf7 || (is_spark(c) && y > 2)) {   /* a crystal out of a block */
+            } else if (c == 0xf7) {                             /* a crystal out of a block ($F8: a block nobody sees) */
                 diamond(X + 4, Y + 4, 4, 0);
             } else if (c == 0xb4) {                             /* a mushroom */
                 ellipse(X + 16, Y + 8, 16, 7.5f, 0x0f);
@@ -1026,6 +1090,7 @@ static int giana_sisters(const scopegame_state_t *st)
     }
 
     gs_screen = st->mem + GS_SCREEN;
+    gs_glyphs = st->mem;
     li.cy = 176.0f + GROUND_Y / SCALE;
 #define SPRITE_ON(i) (st->vic[0x15] >> (i) & 1)
 #define SPRITE_X(i)  (st->vic[2 * (i)] + ((st->vic[0x10] >> (i) & 1) << 8) - 24)
