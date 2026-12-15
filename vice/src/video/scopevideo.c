@@ -1,7 +1,7 @@
 /** \file   scopevideo.c
  * \brief   Video output to an oscilloscope clock, over the network
  *
- * The clock (https://github.com/BerndDA/scope-clock, its VIDEO scene) draws
+ * The clock (https://github.com/BerndDA/arcade-scope-clock, its VIDEO scene) draws
  * on an oscilloscope in XY mode with an analog circle generator: 31250 orbits
  * a second, each a circle or a flat ellipse of any size, the beam switched on
  * or off in 512 steps per orbit. A frame is up to 256 orbits with one bit per

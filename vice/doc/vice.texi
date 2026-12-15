@@ -4295,7 +4295,7 @@ an old monitor).
 @end itemize
 
 Oscilloscope clock (macOS, Linux and BSD): the picture can go over the network to a clock that
-draws on an oscilloscope (@uref{https://github.com/BerndDA/scope-clock}, its scene VIDEO), besides
+draws on an oscilloscope (@uref{https://github.com/BerndDA/arcade-scope-clock}, its scene VIDEO), besides
 VICE's window. No other program is needed.
 
 @table @code
