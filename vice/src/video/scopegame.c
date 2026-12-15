@@ -88,8 +88,30 @@ static void unit_line(float x1, float y1, float x2, float y2)
     }
 }
 
+/* A traced sprite's strokes, kept: tracing takes a small machine some ms, and they stay the same until the
+   sprite changes. In half pixels, where all its points are */
+#define KEPT     24
+#define KEPT_MAX 48
+static struct kept_s {
+    uint32_t key, used;
+    uint8_t n, v[KEPT_MAX][4];
+} kept[KEPT], *keep;            /* keep: the one being traced */
+static int keep_n;
+
 static void line(float x1, float y1, float x2, float y2)
 {
+    if (keep != NULL) {
+        if (keep_n < KEPT_MAX) {
+            uint8_t *v = keep->v[keep_n];
+
+            v[0] = (uint8_t)(x1 * 2.0f);
+            v[1] = (uint8_t)(y1 * 2.0f);
+            v[2] = (uint8_t)(x2 * 2.0f);
+            v[3] = (uint8_t)(y2 * 2.0f);
+        }
+        keep_n++;
+        return;
+    }
     unit_line(ux(x1), uy(y1), ux(x2), uy(y2));
 }
 
@@ -321,6 +343,50 @@ static void trace(int8_t px[N][N], float eps)
                 }
             }
         }
+    }
+}
+
+/* Any other sprite, traced */
+static void enemy(const scopegame_state_t *st, int ptr, int multi, int colour)
+{
+    static uint32_t now;
+    const uint8_t *d = st->mem + ptr * 64;
+    uint32_t key = 2166136261u;
+    struct kept_s *k = NULL, *old = kept;
+    int8_t px[N][N];
+    int i;
+
+    for (i = 0; i < 63; i++) {
+        key = (key ^ d[i]) * 16777619u;
+    }
+    key = (key ^ (uint32_t)(colour << 1 | multi)) * 16777619u;
+    for (i = 0; i < KEPT && k == NULL; i++) {
+        if (kept[i].used && kept[i].key == key) {
+            k = &kept[i];
+        } else if (kept[i].used < old->used) {
+            old = &kept[i];
+        }
+    }
+    if (k == NULL) {
+        memset(px, -1, sizeof px);
+        put_sprite(st, ptr, multi, colour, 0, px);
+        despeckle(px, 8);
+        keep = old;
+        keep_n = 0;
+        trace(px, 0.9f);
+        keep = NULL;
+        if (keep_n > KEPT_MAX) {                /* too many to keep */
+            old->used = 0;
+            trace(px, 0.9f);
+            return;
+        }
+        k = old;
+        k->key = key;
+        k->n = (uint8_t)keep_n;
+    }
+    k->used = ++now;
+    for (i = 0; i < k->n; i++) {
+        line(k->v[i][0] * 0.5f, k->v[i][1] * 0.5f, k->v[i][2] * 0.5f, k->v[i][3] * 0.5f);
     }
 }
 
@@ -815,12 +881,7 @@ static int giana_sisters(const scopegame_state_t *st)
         if (ptr[i] == 0x92 || ptr[i] == 0x93) {
             owl();
         } else {
-            int8_t px[N][N];
-
-            memset(px, -1, sizeof px);
-            put_sprite(st, ptr[i], st->vic[0x1c] >> i & 1, st->vic[0x27 + i] & 15, 0, px);
-            despeckle(px, 8);
-            trace(px, 0.9f);
+            enemy(st, ptr[i], st->vic[0x1c] >> i & 1, st->vic[0x27 + i] & 15);
         }
     }
     li.ox = (float)(st->vic[0x16] & 7);
