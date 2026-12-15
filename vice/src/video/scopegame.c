@@ -658,23 +658,41 @@ static int g(int x, int y) { return x < 0 || x >= 40 || y < 2 || y >= 25 ? 0 : g
 static int is_ground(int c) { return (c >= 0x3a && c <= 0x42) || (c >= 0x79 && c <= 0x7e); }
 static int is_pipe(int c)   { return c >= 0x5d && c <= 0x6b; }
 static int is_bridge(int c) { return c == 0x52 || c == 0x53; }
-static int is_block(int c)  { return (c >= 0x43 && c <= 0x51) || c == 0xeb || c == 0xf2; }
+static int is_block(int c)  { return (c >= 0x43 && c <= 0x51) || c == 0xea || c == 0xeb || c == 0xf2; }
+static int is_broken(int c) { return (c >= 0x1c && c <= 0x2f) || (c >= 0x86 && c <= 0x8e); }
 static int is_spark(int c)  { return c >= 0xf3 && c <= 0xf9; }
+static int is_water(int c)  { return (c >= 0xd0 && c <= 0xd3) || c == 0x8f; }   /* foam, the deep; at the bottom of a pit */
 /* (empty, bushes, clouds: not drawn; crystals A6 - A9, mushrooms B4 - BD) */
 static int has_rule(int c)
 {
-    return !c || is_ground(c) || is_pipe(c) || is_bridge(c) || is_block(c) || is_spark(c)
+    return !c || is_ground(c) || is_pipe(c) || is_bridge(c) || is_block(c) || is_spark(c) || is_broken(c) || is_water(c)
            || (c >= 0xa6 && c <= 0xcf) || (c >= 0xda && c <= 0xe3);
 }
 
-/* Blocks are two characters high. Returns how many wide, 0: none starts here */
-static int block(int x, int y, int *gold)
+static uint8_t drawn[26][41];   /* the characters of the blocks found */
+
+/* Blocks are two characters high: bricks, which punk Giana breaks, gold ones, and smooth stones, which a gold
+   one is when it's empty. A brick that hides something looks like any other, in the game and here. Returns how
+   many characters wide, 0: none starts here */
+enum { BRICK, GOLD, STONE };
+
+static int brick_row(int x, int y, int top)
+{
+    int d = g(x + 1, y);
+
+    return g(x, y) == 0x43 && (x > 38 || d == 0x44 || (top && (d == 0xea || d == 0xeb))) && (x > 37 || g(x + 2, y) == 0x45);
+}
+
+static int block(int x, int y, int *kind)
 {
     int c = g(x, y), d = g(x + 1, y);
 
-    *gold = c == 0x46 && g(x, y + 1) == 0x49;
-    return c == 0x43 && (d == 0xeb || x == 39) ? 3 : *gold ? 3 : c == 0x4c && d == 0x4d ? 3
-           : c == 0x4c && (d == 0x4e || x == 39) ? 2 : 0;
+    if (x > 39 || drawn[y][x]) {
+        return 0;
+    }
+    *kind = c == 0x43 ? BRICK : c == 0x46 ? GOLD : STONE;
+    return c == 0x43 ? (brick_row(x, y, 1) && brick_row(x, y + 1, 0) ? 3 : 0) : c == 0x46 ? (g(x, y + 1) == 0x49 ? 3 : 0)
+           : c == 0x4c && d == 0x4d ? 3 : c == 0x4c && (d == 0x4e || x == 39) ? 2 : 0;
 }
 
 static void diamond(float x, float y, float r, int cross)
@@ -686,7 +704,117 @@ static void diamond(float x, float y, float r, int cross)
     }
 }
 
-static uint8_t drawn[26][41];   /* the characters of the blocks found */
+/* A brick that breaks. The game shows a picture for 4 frames each: cracks ($1C), a lump ($22), a boulder ($28).
+   That one falls, a row every 4 frames, and stays where it lands; or it turns to dust ($86, $89, $8C). Here it
+   moves in every frame, and the dust flies twice as long as the game's: so what broke is kept from one picture to
+   the next */
+#define BROKEN 12
+#define STEP   4
+#define DUST   (3 * STEP)       /* the age at which it bursts */
+#define GONE   (DUST + 24)
+typedef struct broken_s { float x, y; uint8_t age; } broken_t;  /* where it's drawn; frames since the first crack */
+static broken_t broken[2][BROKEN];
+static int broken_n[2], broken_now;
+static float scroll_was, scrolled;      /* the level has gone this far to the left: in the last frame */
+
+static void rubble(float x, float y, int age)      /* x, y: its middle */
+{
+    static const int8_t shard[10][3] = {        /* where to, in 1/8 of the way; its tilt in 1/8 of a half turn */
+        { -8, -3, 1 }, { -5, -7, 3 }, { -1, -8, 6 }, { 4, -7, 2 }, { 8, -4, 5 },
+        { 7, 2, 0 }, { 3, 5, 7 }, { -2, 4, 4 }, { -6, 3, 2 }, { 1, -2, 1 }
+    };
+    float t = (float)age / STEP, u, v, a, l;
+    int i, j;
+
+    if (t < 1.0f) {                             /* four pieces come apart */
+        for (j = -1; j < 2; j += 2) {
+            for (i = -1; i < 2; i += 2) {
+                u = x + i * (6.5f + 2.0f * t);
+                v = y + j * (4.5f + 1.5f * t);
+                a = i * j * t;                  /* each turns a little */
+                PATH(u - 5, v - 3 - a, u + 5, v - 3 + a, u + 5 - a, v + 3 + a, u - 5 - a, v + 3 - a, u - 5, v - 3 - a);
+            }
+        }
+    } else if (t < 3.0f) {                      /* a lump with cracks, then a boulder */
+        ellipse(x, y, 11, 7.5f, 0xff);
+        if (t < 2.0f) {
+            PATH(x - 8, y - 4, x - 3, y - 1, x - 4, y + 3, x + 1, y + 7);
+            PATH(x + 2, y - 7, x + 1, y - 2, x + 6, y + 1, x + 10, y);
+        } else {
+            PATH(x - 5, y - 1.5f, x - 1, y - 4, x + 3, y - 4);
+            PATH(x + 2, y + 4, x + 5, y + 3, x + 7, y);
+        }
+    } else {                                    /* dust */
+        t = (float)(age - DUST) / (GONE - DUST);
+        l = 3.2f * (1.0f - t) + 0.5f;
+        for (i = 0; i < 10; i++) {
+            u = x + shard[i][0] * (0.8f + 1.2f * t);
+            v = y + shard[i][1] * (0.6f + 1.0f * t) + 8.0f * t * t;
+            a = (shard[i][2] / 8.0f + (i & 1 ? t : -t)) * PI;
+            line(u - l * cosf(a), v - l * sinf(a), u + l * cosf(a), v + l * sinf(a));
+        }
+    }
+}
+
+static void broken_add(broken_t b)
+{
+    if (broken_n[broken_now] < BROKEN) {
+        broken[broken_now][broken_n[broken_now]++] = b;
+    }
+    rubble(b.x - li.ox + 12, b.y + 8, b.age);
+}
+
+static void breaking(int x, int y, int phase)
+{
+    broken_t *old = broken[!broken_now], b = { x * 8.0f + li.ox, y * 8.0f, (uint8_t)(phase * STEP) };
+    int i, best = -1;
+
+    for (i = 0; i < broken_n[!broken_now]; i++) {       /* the same one before: it falls, and may roll aside */
+        int was = old[i].age >= DUST ? 3 : old[i].age / STEP;
+
+        if (fabsf(old[i].x - b.x) < 12.0f && old[i].y <= b.y && b.y - old[i].y < 17.0f
+            && old[i].age < GONE && (phase < 3 ? was == phase || was + 1 == phase : was > 1)
+            && (best < 0 || fabsf(old[i].x - b.x) < fabsf(old[best].x - b.x))) {
+            best = i;
+        }
+    }
+    if (best >= 0) {
+        int age = old[best].age + 1, last = phase < 3 ? phase * STEP + STEP - 1 : GONE - 1;
+
+        b.age = (uint8_t)(age < b.age && phase < 3 ? b.age : age > last ? last : age < DUST && phase > 2 ? DUST : age);
+        b.y = old[best].y + 2.0f < b.y ? old[best].y + 2.0f : b.y;
+        old[best].age = GONE;                           /* (taken) */
+    }
+    broken_add(b);
+}
+
+static void broken_frame(void)
+{
+    broken_t *old;
+    int x, y, i;
+
+    broken_now = !broken_now;
+    broken_n[broken_now] = 0;
+    old = broken[!broken_now];
+    for (i = 0; i < broken_n[!broken_now]; i++) {       /* with the level */
+        old[i].x -= scrolled;
+    }
+    for (y = 2; y < 24; y++) {
+        for (x = 0; x < 40; x++) {
+            int c = g(x, y), phase = c == 0x1c ? 0 : c == 0x22 ? 1 : c == 0x28 ? 2 : c == 0x86 ? 3 : c == 0x89 ? 4 : c == 0x8c ? 5 : -1;
+
+            if (phase >= 0 && !drawn[y][x]) {
+                drawn[y][x] = drawn[y + 1][x] = 1;      /* (the dust has the same characters in both rows) */
+                breaking(x, y, phase);
+            }
+        }
+    }
+    for (i = 0; i < broken_n[!broken_now]; i++) {       /* dust the game has cleared away */
+        if (old[i].age >= DUST && ++old[i].age < GONE) {
+            broken_add(old[i]);
+        }
+    }
+}
 
 /* Anything without a rule of its own (other stages), blocks laid otherwise too */
 static int is_other(int x, int y)
@@ -696,11 +824,50 @@ static int is_other(int x, int y)
     return !has_rule(c) || (is_block(c) && !drawn[y][x]);
 }
 
+/* Water: waves that roll slowly to the left, and broken ones below. Their place is the level's, so they
+   scroll with it */
+#define WAVE 24
+static void water(void)
+{
+    static float at;            /* the level's and the waves' way so far */
+    int x, y, i, e;
+
+    at += scrolled + 0.25f;
+    at = at >= WAVE ? at - WAVE : at;
+    for (y = 2; y < 25; y++) {
+        for (x = 0; x < 40; x++) {
+            float u = 0.0f, v = 0.0f, a;
+            int deep = g(x, y) == 0xd3;
+
+            if (!is_water(g(x, y))) {
+                continue;
+            }
+            for (e = x; is_water(g(e + 1, y)); e++) {
+            }
+            for (i = x * 8; i <= e * 8 + 8; i += 4) {
+                float w = y * 8 + 5.0f;
+
+                a = ((float)i + li.ox + at) * 2.0f * PI / WAVE;
+                w -= (deep ? 1.2f : 2.2f) * sinf(a);
+                if (i > x * 8 && (!deep || cosf(a) > 0.1f)) {
+                    line(u, v, (float)i, w);
+                }
+                u = (float)i;
+                v = w;
+            }
+            x = e;
+        }
+    }
+}
+
 static void playfield(void)
 {
-    int x, y, e, w, i, gold;
+    int x, y, e, w, i, kind, next;
 
     memset(drawn, 0, sizeof drawn);
+    scrolled = (float)((int)(scroll_was - li.ox) & 7);  /* it only goes to the left, less than a character */
+    scroll_was = li.ox;
+    water();
 
     /* Ground: its surface as one stroke from gap to gap, the edges of a gap down to the bottom */
     for (y = 2; y < 25; y++) {
@@ -722,17 +889,17 @@ static void playfield(void)
         }
     }
     /* Blocks: a row of them is two long strokes and the walls between; where
-       blocks stand on blocks, one stroke */
+       blocks stand on blocks, one stroke. Bricks: two courses, the joints of the lower one half a brick further */
     for (y = 2; y < 24; y++) {
         for (x = 0; x < 40; x++) {
-            int from = -1;
+            int from = -1, wall = -1;
 
-            if (!block(x, y, &gold)) {
+            if (!block(x, y, &kind)) {
                 continue;
             }
             line(x * 8, y * 8, x * 8, y * 8 + 16);
-            for (e = x; (w = block(e, y, &gold)) != 0; e += w) {
-                int g2, stands = block(e, y + 2, &g2) || is_ground(g(e, y + 2));
+            for (e = x; (w = block(e, y, &kind)) != 0; e += w) {
+                int k, stands = block(e, y + 2, &k) || is_ground(g(e, y + 2)), right = (e + w) * 8;
 
                 if (stands && from >= 0) {
                     line(from * 8, y * 8 + 16, e * 8, y * 8 + 16);
@@ -741,10 +908,18 @@ static void playfield(void)
                 for (i = e; i < e + w && i < 40; i++) {
                     drawn[y][i] = drawn[y + 1][i] = 1;
                 }
+                next = block(e + w, y, &k) ? k : -1;
                 if (e + w < 40) {
-                    line((e + w) * 8, y * 8, (e + w) * 8, y * 8 + 16);
+                    line(right, y * 8, right, y * 8 + (kind == BRICK && next == BRICK ? 8 : 16));
                 }
-                if (gold) {
+                if (kind == BRICK) {
+                    wall = wall < 0 ? e : wall;
+                    line(e * 8 + 12, y * 8 + 8, e * 8 + 12, y * 8 + 16);
+                    if (next != BRICK) {
+                        line(wall * 8, y * 8 + 8, right, y * 8 + 8);
+                        wall = -1;
+                    }
+                } else if (kind == GOLD) {
                     ellipse(e * 8 + 12, y * 8 + 8, 6, 3.2f, 0xff);
                 }
             }
@@ -755,6 +930,7 @@ static void playfield(void)
             x = e - 1;
         }
     }
+    broken_frame();
     /* A bridge: its deck, and the rope under it */
     for (y = 2; y < 25; y++) {
         for (x = 0; x < 40; x++) {
@@ -771,7 +947,11 @@ static void playfield(void)
         for (x = 0; x < 40; x++) {
             int c = g(x, y), X = x * 8, Y = y * 8;
 
-            if (c == 0xa6) {
+            if (c == 0x2e || c == 0x2f) {                       /* a piece of a bridge gives way */
+                Y += c == 0x2e ? 2 : 4;
+                PATH(X, Y, X + 3, Y + 3);
+                PATH(X + 4, Y + 4, X + 8, Y + 1);
+            } else if (c == 0xa6) {
                 diamond(X + 8, Y + 8, 8, 1);
             } else if (c == 0xf7 || (is_spark(c) && y > 2)) {   /* a crystal out of a block */
                 diamond(X + 4, Y + 4, 4, 0);
@@ -896,5 +1076,9 @@ int scopegame_shapes(const scopegame_state_t *st, scopegame_shape_t *out, int ma
     li.s = out;
     li.n = 0;
     li.max = max;
-    return giana_sisters(st) ? li.n : -1;
+    if (!giana_sisters(st)) {
+        broken_n[broken_now] = 0;
+        return -1;
+    }
+    return li.n;
 }
