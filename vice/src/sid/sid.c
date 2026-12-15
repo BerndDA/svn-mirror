@@ -39,6 +39,7 @@
 #include "fastsid.h"
 #include "hardsid.h"
 #include "usbsid.h"
+#include "sidbridge.h"
 #include "joyport.h"
 #include "lib.h"
 #include "machine.h"
@@ -605,6 +606,59 @@ void sid_reset(void)
 
 static int sidengine;
 
+#ifdef HAVE_SIDBRIDGE
+/* The bridge can't be read. A software SID runs along for what programs read
+   back (the third voice's oscillator and envelope), for snapshots and for
+   the SIDs after the first, which are heard as usual. */
+#if defined(HAVE_RESID)
+#define sidbridge_soft_hooks resid_hooks
+#define SIDBRIDGE_CYCLE_BASED 1
+#elif defined(HAVE_RESIDFP)
+#define sidbridge_soft_hooks residfp_hooks
+#define SIDBRIDGE_CYCLE_BASED 1
+#elif defined(HAVE_FASTSID)
+#define sidbridge_soft_hooks fastsid_hooks
+#define SIDBRIDGE_CYCLE_BASED 0
+#else
+#define sidbridge_soft_hooks fakesid_hooks
+#define SIDBRIDGE_CYCLE_BASED 0
+#endif
+
+#ifdef SOUND_SYSTEM_FLOAT
+static int sidbridge_calculate_samples(struct sound_s *psid, float *pbuf, int nr, CLOCK *delta_t)
+{
+    int n = sidbridge_soft_hooks.calculate_samples(psid, pbuf, nr, delta_t);
+    int i;
+
+    if (psid == sound_get_psid(0)) {
+        for (i = 0; i < n; i++) {
+            pbuf[i] = 0.0f;
+        }
+    }
+    return n;
+}
+#else
+static int sidbridge_calculate_samples(struct sound_s *psid, short *pbuf, int nr, int interleave, CLOCK *delta_t)
+{
+    int n = sidbridge_soft_hooks.calculate_samples(psid, pbuf, nr, interleave, delta_t);
+    int i;
+
+    if (psid == sound_get_psid(0)) {
+        for (i = 0; i < n; i++) {
+            pbuf[i * interleave] = 0;
+        }
+    }
+    return n;
+}
+#endif
+
+static void sidbridge_sound_store(uint16_t addr, uint8_t val, int chipno)
+{
+    sound_store(addr, val, chipno);
+    sidbridge_store(addr, val, chipno);
+}
+#endif
+
 bool sid_sound_machine_set_engine_hooks(void)
 {
     sidengine = -1;
@@ -629,6 +683,12 @@ bool sid_sound_machine_set_engine_hooks(void)
 #ifdef HAVE_RESIDFP
     if (sidengine == SID_ENGINE_RESIDFP) {
         sid_engine = residfp_hooks;
+    }
+#endif
+#ifdef HAVE_SIDBRIDGE
+    if (sidengine == SID_ENGINE_SIDBRIDGE) {
+        sid_engine = sidbridge_soft_hooks;
+        sid_engine.calculate_samples = sidbridge_calculate_samples;
     }
 #endif
     if (sidengine >= 0) {
@@ -705,6 +765,11 @@ int sid_sound_machine_init(sound_t *psid, int speed, int cycles_per_sec)
     #ifdef HAVE_USBSID
     usbsid_open();
     #endif
+#ifdef HAVE_SIDBRIDGE
+    if (sidengine == SID_ENGINE_SIDBRIDGE) {
+        sidbridge_open(sid_get_chip_model(0));
+    }
+#endif
     return sid_engine.init(psid, speed, cycles_per_sec, 1000);
 }
 
@@ -761,6 +826,9 @@ void sid_sound_machine_close(sound_t *psid)
 #endif
 #ifdef HAVE_USBSID
     usbsid_close();
+#endif
+#ifdef HAVE_SIDBRIDGE
+    sidbridge_silence();
 #endif
 }
 
@@ -1266,6 +1334,10 @@ int sid_sound_machine_cycle_based(void)
         case SID_ENGINE_USBSID:
             return 0;
 #endif
+#ifdef HAVE_SIDBRIDGE
+        case SID_ENGINE_SIDBRIDGE:
+            return SIDBRIDGE_CYCLE_BASED;
+#endif
     }
 
     return 0;
@@ -1338,6 +1410,13 @@ static void set_sound_func(void)
             sid_dump_func = NULL; /* TODO: usbsid dump */
         }
 #endif
+#ifdef HAVE_SIDBRIDGE
+        if (sid_engine_type == SID_ENGINE_SIDBRIDGE) {
+            sid_read_func = sound_read;
+            sid_store_func = sidbridge_sound_store;
+            sid_dump_func = sound_dump;
+        }
+#endif
     }
 }
 
@@ -1401,6 +1480,13 @@ int sid_engine_set(int engine)
         usbsid_close();
     }
 #endif
+#ifdef HAVE_SIDBRIDGE
+    /* Opened with the sound, when all its settings are known */
+    if (engine != SID_ENGINE_SIDBRIDGE
+        && sid_engine_type == SID_ENGINE_SIDBRIDGE) {
+        sidbridge_close();
+    }
+#endif
     sid_engine_type = engine;
 
     set_sound_func();
@@ -1440,6 +1526,9 @@ void sid_set_machine_parameter(long clock_rate)
 #ifdef HAVE_USBSID
     usbsid_set_machine_parameter(clock_rate);
 #endif
+#ifdef HAVE_SIDBRIDGE
+    sidbridge_set_machine_parameter(clock_rate);
+#endif
 }
 
 
@@ -1477,6 +1566,10 @@ int sid_engine_get_max_sids(int engine)
 #endif
         case SID_ENGINE_USBSID:
             return SID_ENGINE_USBSID_NUM_SIDS;
+#ifdef HAVE_SIDBRIDGE
+        case SID_ENGINE_SIDBRIDGE:
+            return SID_ENGINE_SIDBRIDGE_NUM_SIDS;
+#endif
         default:
             /* unknow engine */
             return -1;

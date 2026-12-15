@@ -134,6 +134,13 @@ static const struct engine_s engine_match[] = {
     { "usbs", SID_USBSID },
     { "us", SID_USBSID },
 #endif
+#ifdef HAVE_SIDBRIDGE
+    { "2304", SID_SIDBRIDGE_6581 },
+    { "sidbridge", SID_SIDBRIDGE_6581 },
+    { "sidbridge6581", SID_SIDBRIDGE_6581 },
+    { "2305", SID_SIDBRIDGE_8580 },
+    { "sidbridge8580", SID_SIDBRIDGE_8580 },
+#endif
 #ifdef HAVE_RESIDFP
     { "2048", SID_RESIDFP_6581 },
     { "residfp", SID_RESIDFP_6581 },
@@ -297,6 +304,19 @@ static const cmdline_option_t usbsid_cmdline_options[] =
     { "-usbsidboards", SET_RESOURCE, CMDLINE_ATTRIB_NEED_ARGS,
       NULL, NULL, "SidUSBSIDBoards", NULL,
       "<serial,serial,...>", "Open these USBSID-Pico boards in this order, max 4 (default: first board only)" },
+    CMDLINE_LIST_END
+};
+#endif
+
+#ifdef HAVE_SIDBRIDGE
+static const cmdline_option_t sidbridge_cmdline_options[] =
+{
+    { "-sidbridgedev", SET_RESOURCE, CMDLINE_ATTRIB_NEED_ARGS,
+      NULL, NULL, "SidBridgeDevice", NULL,
+      "<port>", "Serial port of the SID bridge (default: find it by its USB name)" },
+    { "-sidbridgelatency", SET_RESOURCE, CMDLINE_ATTRIB_NEED_ARGS,
+      NULL, NULL, "SidBridgeLatency", NULL,
+      "<ms>", "Time the SID bridge keeps writes back to play them evenly (15-200, default: 40)" },
     CMDLINE_LIST_END
 };
 #endif
@@ -523,6 +543,14 @@ static char *build_sid_cmdline_option(int sid_type)
     }
 #endif
 
+#ifdef HAVE_SIDBRIDGE
+    if (sid_type != SIDTYPE_SIDDTV) {
+        new = util_concat(old, ", 2304: SID bridge 6581, 2305: SID bridge 8580", NULL);
+        lib_free(old);
+        old = new;
+    }
+#endif
+
     /* add ending bracket */
     new = util_concat(old, ")", NULL);
     lib_free(old);
@@ -605,6 +633,14 @@ static char *build_sid_engine_cmdline_option(int sid_type)
     /* add residfp options if available */
     if (sid_type != SIDTYPE_SIDCART) {
         new = util_concat(old, ", 8: ReSIDfp", NULL);
+        lib_free(old);
+        old = new;
+    }
+#endif
+
+#ifdef HAVE_SIDBRIDGE
+    if (sid_type != SIDTYPE_SIDDTV) {
+        new = util_concat(old, ", 9: SID bridge", NULL);
         lib_free(old);
         old = new;
     }
@@ -695,6 +731,12 @@ int sid_cmdline_options_init(int sid_type)
 
 #ifdef HAVE_USBSID
     if (cmdline_register_options(usbsid_cmdline_options) < 0) {
+        return -1;
+    }
+#endif
+
+#ifdef HAVE_SIDBRIDGE
+    if (cmdline_register_options(sidbridge_cmdline_options) < 0) {
         return -1;
     }
 #endif

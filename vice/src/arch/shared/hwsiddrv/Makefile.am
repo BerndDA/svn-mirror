@@ -80,6 +80,10 @@ HWSIDDRIVERS += \
 	usbsid-unixwin-drv.o \
 	us-unixwin-device.o
 endif HAVE_USBSID
+if HAVE_SIDBRIDGE
+HWSIDDRIVERS += \
+	sidbridge-unix-drv.o
+endif HAVE_SIDBRIDGE
 endif UNIX_COMPILE
 
 
@@ -97,6 +101,7 @@ EXTRA_libhwsiddrv_a_SOURCES = \
 	parsid-win32-drv.c \
 	ps-ieee1284.c \
 	ps-unix-file.c \
+	sidbridge-unix-drv.c \
 	usbsid-unixwin-drv.c \
 	us-unixwin-device.c
 

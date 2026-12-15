@@ -42,6 +42,9 @@
 #ifdef HAVE_USBSID
 #include "usbsid.h"
 #endif
+#ifdef HAVE_SIDBRIDGE
+#include "sidbridge.h"
+#endif
 #include "resources.h"
 #include "sid-resources.h"
 #include "sid.h"
@@ -120,6 +123,10 @@ static int sid_usbsid_buffsize;
 static int sid_usbsid_diffsize;
 static char *sid_usbsid_boards = NULL;
 #endif
+#ifdef HAVE_SIDBRIDGE
+static char *sid_bridge_device = NULL;
+static int sid_bridge_latency;
+#endif
 
 static int set_sid_engine(int set_engine, void *param)
 {
@@ -160,6 +167,9 @@ static int set_sid_engine(int set_engine, void *param)
 #endif
 #ifdef HAVE_USBSID
         case SID_ENGINE_USBSID:
+#endif
+#ifdef HAVE_SIDBRIDGE
+        case SID_ENGINE_SIDBRIDGE:
 #endif
             break;
         default:
@@ -662,6 +672,38 @@ static const resource_int_t hardsid_resources_int[] = {
 };
 #endif
 
+#ifdef HAVE_SIDBRIDGE
+static int set_sid_bridge_device(const char *val, void *param)
+{
+    if (util_string_set(&sid_bridge_device, val) == 0) {
+        sidbridge_set_device(sid_bridge_device);
+    }
+    return 0;
+}
+
+static int set_sid_bridge_latency(int val, void *param)
+{
+    if (val < 15 || val > 200) {
+        return -1;
+    }
+    sid_bridge_latency = val;
+    sidbridge_set_latency(val);
+    return 0;
+}
+
+static const resource_int_t sidbridge_resources_int[] = {
+    { "SidBridgeLatency", 40, RES_EVENT_NO, NULL,
+      &sid_bridge_latency, set_sid_bridge_latency, NULL },
+    RESOURCE_INT_LIST_END
+};
+
+static const resource_string_t sidbridge_resources_string[] = {
+    { "SidBridgeDevice", "", RES_EVENT_NO, NULL,
+      &sid_bridge_device, set_sid_bridge_device, NULL },
+    RESOURCE_STRING_LIST_END
+};
+#endif
+
 #ifdef HAVE_USBSID
 static const resource_int_t usbsid_resources_int[] = {
     { "SidUSBSIDReadMode", 0, RES_EVENT_NO, NULL,
@@ -758,6 +800,15 @@ int sid_common_resources_init(void)
     }
 #endif
 
+#ifdef HAVE_SIDBRIDGE
+    if (resources_register_int(sidbridge_resources_int) < 0) {
+        return -1;
+    }
+    if (resources_register_string(sidbridge_resources_string) < 0) {
+        return -1;
+    }
+#endif
+
     return resources_register_int(common_resources_int);
 }
 
@@ -796,6 +847,11 @@ void sid_resources_shutdown(void)
         lib_free(sid_usbsid_boards);
         sid_usbsid_boards = NULL;
     }
+#endif
+#ifdef HAVE_SIDBRIDGE
+    sidbridge_shutdown();
+    lib_free(sid_bridge_device);
+    sid_bridge_device = NULL;
 #endif
 }
 
@@ -894,6 +950,14 @@ static sid_engine_model_t sid_engine_models_usbsid[] = {
 };
 #endif
 
+#ifdef HAVE_SIDBRIDGE
+static sid_engine_model_t sid_engine_models_sidbridge[] = {
+    { "6581 (SID bridge)", SID_SIDBRIDGE_6581 },
+    { "8580 (SID bridge)", SID_SIDBRIDGE_8580 },
+    { NULL, -1 }
+};
+#endif
+
 static void add_sid_engine_models(sid_engine_model_t *sid_engine_models)
 {
     int i = 0;
@@ -952,6 +1016,13 @@ sid_engine_model_t **sid_get_engine_model_list(void)
     }
 #endif
 
+#ifdef HAVE_SIDBRIDGE
+    /* Always there: it may be plugged in later */
+    if (machine_class != VICE_MACHINE_C64DTV) {
+        add_sid_engine_models(sid_engine_models_sidbridge);
+    }
+#endif
+
     sid_engine_model_list[num_sid_engine_models] = NULL;
 
     return sid_engine_model_list;
@@ -988,6 +1059,11 @@ static int sid_check_engine_model(int engine, int model)
 #endif
 #if defined(HAVE_FASTSID) || defined(HAVE_RESID) || defined(HAVE_RESIDFP)
             return 0;
+#endif
+#ifdef HAVE_SIDBRIDGE
+        case SID_SIDBRIDGE_6581:
+        case SID_SIDBRIDGE_8580:
+            return machine_class == VICE_MACHINE_C64DTV ? -1 : 0;
 #endif
 #ifdef HAVE_RESID_DTV
         case SID_RESID_DTVSID:

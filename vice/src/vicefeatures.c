@@ -253,6 +253,13 @@ static const feature_list_t featurelist[] = {
 #endif
 #endif
 /* (all) */
+    { "HAVE_SIDBRIDGE", "Enable SID bridge support",
+#ifndef HAVE_SIDBRIDGE
+        0 },
+#else
+        1 },
+#endif
+/* (all) */
     { "HAVE_USBSID", "Enable USBSID support",
 #ifndef HAVE_USBSID
         0 },

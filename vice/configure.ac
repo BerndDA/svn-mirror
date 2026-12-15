@@ -98,6 +98,7 @@ VICE_ARG_WITH_LIST(static-lame,             [  --with-static-lame      staticall
 VICE_ARG_WITH_LIST(portaudio,               [  --with-portaudio        use PortAudio for sound input])
 VICE_ARG_ENABLE_LIST(catweasel,             [  --enable-catweasel      enables CatWeasel (PCI/Zorro/Clockport SID card) support])
 VICE_ARG_ENABLE_LIST(hardsid,               [  --disable-hardsid       disables HardSID support])
+VICE_ARG_ENABLE_LIST(sidbridge,             [  --disable-sidbridge     disables SID bridge support (a SID on a USB serial port)])
 VICE_ARG_ENABLE_LIST(midi,                  [  --enable-midi           enable MIDI support])
 VICE_ARG_ENABLE_LIST(new8580filter,         [  --disable-new8580filter disable new 8580 filters])
 VICE_ARG_ENABLE_LIST(parsid,                [  --enable-parsid         enables ParSID support])
@@ -463,6 +464,7 @@ HAVE_FONTCONFIG_SUPPORT="no "
 HAVE_GIF_SUPPORT="no "
 HAVE_LIBUSB_SUPPORT="no "
 HAVE_USBSID_SUPPORT="no "
+HAVE_SIDBRIDGE_SUPPORT="no "
 HAVE_HARDSID_SUPPORT="no "
 HAVE_HWSCALE_SUPPORT="no "
 HAVE_IOSID_SUPPORT="no "
@@ -2895,6 +2897,19 @@ fi
 AC_SUBST(SOUND_DRIVERS)
 AC_SUBST(SOUND_LIBS)
 
+dnl SID bridge: only needs a serial port (and on macOS IOKit, to find it)
+AM_CONDITIONAL(HAVE_SIDBRIDGE, false)
+if test x"$is_unix" = "xyes" -a x"$enable_sidbridge" != "xno"; then
+  AC_CHECK_HEADER(termios.h, [HAVE_SIDBRIDGE_SUPPORT="yes"],)
+  if test x"$HAVE_SIDBRIDGE_SUPPORT" = "xyes"; then
+    AC_DEFINE([HAVE_SIDBRIDGE],,[Support for the SID bridge])
+    AM_CONDITIONAL(HAVE_SIDBRIDGE, true)
+    if test x"$is_unix_macosx" = "xyes"; then
+      LIBS="$LIBS -framework IOKit -framework CoreFoundation"
+    fi
+  fi
+fi
+
 dnl Check for ParSID/USBSID/HardSID/CW support
 if test x"$is_unix" = "xyes"; then
 
@@ -3794,6 +3809,7 @@ fi
 if test x"$real_arch" = "xUnix" -o x"$real_arch" = "xOSX" -o x"$real_arch" = "xWin32"; then
     echo "MIDI support                 : $HAVE_MIDI_SUPPORT (--enable/disable-midi)"
     echo "USBSID-Pico support          : $HAVE_USBSID_SUPPORT"
+    echo "SID bridge support           : $HAVE_SIDBRIDGE_SUPPORT (--enable/disable-sidbridge)"
 fi
 
 if test x"$real_arch" != "xOSX" -a x"$real_arch" != "xBeOS"; then

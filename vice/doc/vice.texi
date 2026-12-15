@@ -13037,7 +13037,7 @@ machine is set up with. Used by the software SID engines
 @vindex SidEngine
 @item SidEngine
 Integer specifying what SID engine will be used.
-(0: FastSID, 1: ReSID, 2: Catweasel MKIII, 3: HardSID, 4: ParSID Port 1, 5: ParSID Port 2, 6: ParSID Port 3, 7: USBSID-Pico, 8: ReSIDfp)
+(0: FastSID, 1: ReSID, 2: Catweasel MKIII, 3: HardSID, 4: ParSID Port 1, 5: ParSID Port 2, 6: ParSID Port 3, 7: USBSID-Pico, 8: ReSIDfp, 9: SID bridge)
 
 @vindex SidResidSampling
 @item SidResidSampling
@@ -13101,6 +13101,18 @@ Integer that specifies the reSIDfp strength of combined waveforms [1] (0..2).
 @vindex SidResid6581OldCaps
 @item SidResid6581OldCaps
 Boolean specifying whether to use the old 2200pf capacitors for 6581.
+
+@vindex SidBridgeDevice
+@item SidBridgeDevice
+String specifying the serial port of the SID bridge (a Raspberry Pi Pico with a SIDKick pico,
+on USB). When empty (default), the bridge is found by its USB product name.
+The first SID plays on the bridge, further SIDs are emulated. macOS, Linux and BSD only.
+
+@vindex SidBridgeLatency
+@item SidBridgeLatency
+Integer specifying how long the SID bridge keeps register writes back, in milliseconds
+(15-200, default 40). It plays them at even distances although the emulation runs in bursts;
+raise it if the bridge reports late writes in the log.
 
 @vindex SidUSBSIDReadMode
 @item SidUSBSIDReadMode
@@ -13332,13 +13344,15 @@ ParSID Port 3: 1536/parsid3/par3/lpt3,
 USBSID-Pico: 1792/usbsid/usbs/us,
 ReSIDfp 6581: 2048/residfp/residfpold/residfp6581,
 ReSIDfp 8580: 2049/residfpnew/residfp8580,
-ReSIDfp 8580 + digiboost: 2050/residfpdigital/residfpd/residfpnewd/residfp8580d)
+ReSIDfp 8580 + digiboost: 2050/residfpdigital/residfpd/residfpnewd/residfp8580d,
+SID bridge 6581: 2304/sidbridge/sidbridge6581,
+SID bridge 8580: 2305/sidbridge8580)
 
 @findex -sidengine
 @item -sidengine <engine>
 Specify engine for the emulated SID chip
 (@code{SidEngine}).
-(FastSID: 0, ReSID: 1, DTVSID: 2, HardSID: 3, ParSID Port 1: 4, ParSID Port 2: 5, ParSID Port 3: 6, USBSID-Pico: 7, ReSIDfp: 8)
+(FastSID: 0, ReSID: 1, DTVSID: 2, HardSID: 3, ParSID Port 1: 4, ParSID Port 2: 5, ParSID Port 3: 6, USBSID-Pico: 7, ReSIDfp: 8, SID bridge: 9)
 
 @findex -sidmodel
 @item -sidmodel <model>
@@ -13467,6 +13481,16 @@ Specifies the size in bytes to use as ringbuffer to store temporary data when se
  Tunes with a very high rate of SID writes can overrun this buffer, heard as crackling.
  Use 65536 for such tunes.
   (@code{SidUSBSIDBufferSize=512-65536}).
+@findex -sidbridgedev
+@item -sidbridgedev <port>
+Set the serial port of the SID bridge (@code{SidBridgeDevice}).
+Default is empty: found by its USB product name.
+
+@findex -sidbridgelatency
+@item -sidbridgelatency <ms>
+Set how long the SID bridge keeps register writes back, 15-200 ms
+(@code{SidBridgeLatency}, default 40).
+
 @findex -usbsidboards
 @item -usbsidboards <serial,serial,...>
 Set the USBSID-Pico serial numbers to open, comma separated (@code{SidUSBSIDBoards}).

@@ -35,6 +35,7 @@ libsid_a_SOURCES = \
 	hardsid.c \
 	parsid.c \
 	usbsid.c \
+	sidbridge.c \
 	residfp.cc \
 	residfp.h \
 	sid-cmdline-options.c \

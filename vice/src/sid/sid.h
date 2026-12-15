@@ -46,7 +46,8 @@ enum {
     SID_ENGINE_HARDSID,
     SID_ENGINE_PARSID,      /* CAUTION: actually 3 engines, one per LPT */
     SID_ENGINE_USBSID = 7,
-    SID_ENGINE_RESIDFP
+    SID_ENGINE_RESIDFP,
+    SID_ENGINE_SIDBRIDGE
 };
 
 
@@ -75,6 +76,12 @@ enum {
 
 /** \brief  Maximum number of supported SIDs for the USBSID engine */
 #define SID_ENGINE_USBSID_NUM_SIDS          8
+
+/** \brief  Maximum number of supported SIDs for the SID bridge engine
+ *
+ * The first on the bridge, the others emulated
+ */
+#define SID_ENGINE_SIDBRIDGE_NUM_SIDS       8
 
 enum {
     SID_RESID_SAMPLING_FAST = 0,
@@ -111,6 +118,8 @@ enum {
 #define SID_RESIDFP_6581          ((SID_ENGINE_RESIDFP << 8) | SID_MODEL_6581)
 #define SID_RESIDFP_8580          ((SID_ENGINE_RESIDFP << 8) | SID_MODEL_8580)
 #define SID_RESIDFP_8580D         ((SID_ENGINE_RESIDFP << 8) | SID_MODEL_8580D)
+#define SID_SIDBRIDGE_6581        ((SID_ENGINE_SIDBRIDGE << 8) | SID_MODEL_6581)
+#define SID_SIDBRIDGE_8580        ((SID_ENGINE_SIDBRIDGE << 8) | SID_MODEL_8580)
 
 #define SIDTYPE_SID       0
 #define SIDTYPE_SIDDTV    1

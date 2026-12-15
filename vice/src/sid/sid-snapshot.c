@@ -36,6 +36,7 @@
 #include "fastsid.h"
 #include "hardsid.h"
 #include "usbsid.h"
+#include "sidbridge.h"
 #include "log.h"
 #include "parsid.h"
 #include "resources.h"
@@ -1008,6 +1009,21 @@ static char *sid_snapshot_module_name(int sidnr, int sid_engine)
     return snap_module_name_extended;
 }
 
+#ifdef HAVE_SIDBRIDGE
+/* The SID bridge engine's state is that of the software SID behind it, see
+   sid.c */
+static int sidbridge_soft_engine(void)
+{
+#if defined(HAVE_RESID)
+    return SID_ENGINE_RESID;
+#elif defined(HAVE_RESIDFP)
+    return SID_ENGINE_RESIDFP;
+#else
+    return SID_ENGINE_FASTSID;
+#endif
+}
+#endif
+
 static int sid_snapshot_write_module_extended(snapshot_t *s, int sidnr)
 {
     snapshot_module_t *m;
@@ -1017,6 +1033,11 @@ static int sid_snapshot_write_module_extended(snapshot_t *s, int sidnr)
 
     resources_get_int("Sound", &sound);
     resources_get_int("SidEngine", &sid_engine);
+#ifdef HAVE_SIDBRIDGE
+    if (sid_engine == SID_ENGINE_SIDBRIDGE) {
+        sid_engine = sidbridge_soft_engine();
+    }
+#endif
 
     snap_name = sid_snapshot_module_name(sidnr, sid_engine);
 
@@ -1090,8 +1111,6 @@ static int sid_snapshot_read_module_extended(snapshot_t *s, int sidnr)
 
     resources_get_int("SidEngine", &sid_engine);
 
-    snap_name = sid_snapshot_module_name(sidnr, sid_engine);
-
     /* If the sid engine data that was saved does not match the current engine
        then don't try to load the data */
     if (intended_sid_engine != sid_engine) {
@@ -1117,6 +1136,16 @@ static int sid_snapshot_read_module_extended(snapshot_t *s, int sidnr)
         }
         return 0;
     }
+
+#ifdef HAVE_SIDBRIDGE
+    if (sid_engine == SID_ENGINE_SIDBRIDGE) {
+        sid_engine = sidbridge_soft_engine();
+        if (sidnr == 0) {
+            sidbridge_restore(sid_get_siddata(0));
+        }
+    }
+#endif
+    snap_name = sid_snapshot_module_name(sidnr, sid_engine);
 
     m = snapshot_module_open(s, snap_name, &major_version, &minor_version);
 

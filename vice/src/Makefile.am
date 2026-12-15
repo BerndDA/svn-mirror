@@ -271,6 +271,7 @@ noinst_HEADERS = \
 	uicolor.h \
 	uimon.h \
 	usbsid.h \
+	sidbridge.h \
 	util.h \
 	version.h.in \
 	version.h \
