@@ -526,6 +526,8 @@ static void arms(int8_t px[N][N], float c, float mid, float m)
 
 /* After the first item the game swaps her sprites: wild hair in spikes, no
    bow, a shirt instead of the skirt. Here c is the head's middle, m forward */
+static float hair_out = 1.0f;    /* how far it stands out: it shoots out as she changes */
+
 static void punk(int8_t px[N][N], float c, float m)
 {
     static const float hair[][2] = {            /* from the forehead over the top and down the back */
@@ -540,7 +542,8 @@ static void punk(int8_t px[N][N], float c, float m)
     int i, n;
 
     for (i = 1; i < (int)(sizeof hair / sizeof hair[0]); i++) {
-        line(c + hair[i - 1][0] * m, hair[i - 1][1], c + hair[i][0] * m, hair[i][1]);
+        line(c + hair[i - 1][0] * m * hair_out, 8.0f + (hair[i - 1][1] - 8.0f) * hair_out,
+             c + hair[i][0] * m * hair_out, 8.0f + (hair[i][1] - 8.0f) * hair_out);
     }
     ellipse(c, 8.6f, 7.4f, 5.2f, m > 0.0f ? 0x30 : 0xc0);   /* the face, the fringe, the eye */
     PATH(c - 2.5f * m, 13.4f, c + 0.5f * m, 8, c + 6.6f * m, 6.6f);
@@ -624,15 +627,25 @@ static void giana(const scopegame_state_t *st, int ptr)
     }
 }
 
-/* The cloud she changes in, three pictures: a star that turns */
-static void magic(int phase)
+/* She changes in a cloud: the game stands still for 29 frames, with one picture of it, and swaps her sprites after
+   22. Here a star pops up around her, spins faster and faster with sparks around it, swells, and bursts as the
+   sprites are swapped: there she is, her hair shoots out, and the star's points fly on while the game goes on */
+#define BURST 20                /* frames the points fly */
+static struct change_s {
+    int age, burst;             /* frames of the star, of its points: 0: none */
+    int pose;                   /* her last one before */
+    uint8_t look;               /* a byte of her sprites: which of the two sets it is */
+    float x, y, turn;
+} change = { 0, 0, GS_POSE, 0, 0.0f, 0.0f, 0.0f };
+
+static void turned_star(float outer, float inner, float turn)
 {
     float x = 0.0f, y = 0.0f, u, v, a, l;
     int i;
 
     for (i = 0; i <= 16; i++) {
-        a = (i + phase * 2.0f / 3.0f) * PI / 8.0f;
-        l = i & 1 ? 6.5f : 12.0f;
+        a = i * PI / 8.0f + turn;
+        l = i & 1 ? inner : outer;
         u = 12.0f + l * cosf(a);
         v = 12.0f + l * sinf(a);
         if (i) {
@@ -640,6 +653,85 @@ static void magic(int phase)
         }
         x = u;
         y = v;
+    }
+}
+
+static void star_points(int age)        /* of the star that has burst */
+{
+    float t = (float)age / BURST, r = 11.0f + 24.0f * t * (2.0f - t), w = 3.2f * (1.0f - t), a, c, d;
+    int i;
+
+    if (age < 7) {
+        ellipse(12, 12, 9.0f + 2.5f * age, 9.0f + 2.5f * age, 0xff);
+    }
+    for (i = 0; i < 8; i++) {
+        a = i * PI / 4.0f + change.turn + 0.5f * t;
+        c = cosf(a);
+        d = sinf(a);
+        PATH(12 + r * c - w * d, 12 + r * d + w * c, 12 + (r + 2 * w) * c, 12 + (r + 2 * w) * d,
+             12 + r * c + w * d, 12 + r * d - w * c);
+    }
+}
+
+static void magic(const scopegame_state_t *st)
+{
+    static const float out[8] = { 0.35f, 0.6f, 0.85f, 1.1f, 1.3f, 1.25f, 1.1f, 1.0f };
+    const uint8_t look = st->mem[0x0c03];
+    float size, beat;
+    int i;
+
+    if (!change.age) {
+        change.look = look;
+        change.burst = 0;
+        change.turn = 0.0f;
+    }
+    change.age++;
+    change.x = li.ox;
+    change.y = li.oy;
+    if (!change.burst && look != change.look) {
+        change.burst = 1;
+    }
+    if (change.burst) {
+        if (change.burst > 1) {         /* (the game takes more than a frame to swap them) */
+            i = change.burst - 2;
+            hair_out = out[i > 7 ? 7 : i];
+            giana(st, change.pose);
+            hair_out = 1.0f;
+        }
+        return;
+    }
+    i = change.age;
+    change.turn += i < 24 ? 0.04f + 0.006f * i : 0.18f;
+    beat = sinf(i * 0.9f);
+    size = i < 6 ? 0.3f + 0.12f * i : i < 17 ? 1.0f : i < 24 ? 1.0f + 0.06f * (i - 16) : 1.42f;
+    if (i < 5) {
+        giana(st, change.pose);
+    }
+    turned_star((12.0f + beat) * size, (6.5f - beat) * size, change.turn);
+    for (i = 0; i < 4 && change.age > 5; i++) {         /* sparks, the other way round */
+        float a = i * PI / 2.0f - 0.8f * change.turn, r = 18.0f * (size > 1.0f ? size : 1.0f);
+        float w = 1.0f + 1.6f * fabsf(sinf(change.age * 0.35f + i * 0.8f)), u = 12 + r * cosf(a), v = 12 + r * sinf(a);
+
+        line(u - w, v, u + w, v);
+        line(u, v - w, u, v + w);
+    }
+}
+
+/* Each frame: the points fly on, also when the game does */
+static void changed(int in_cloud, float scroll)
+{
+    if (!in_cloud) {
+        if (change.age && !change.burst) {
+            change.burst = 1;
+        }
+        change.age = 0;
+        change.x -= scroll;
+    }
+    if (change.burst) {
+        li.ox = change.x;
+        li.oy = change.y;
+        star_points(change.burst);
+        change.burst = change.burst < BURST ? change.burst + 1 : 0;
     }
 }
 
@@ -655,6 +747,7 @@ static void owl(void)
 
 /* The screen's characters */
 static const uint8_t *gs_screen, *gs_glyphs;
+static float scrolled;          /* the level has gone this far to the left in the last frame */
 static int gs_top;              /* the first row of the level: above it is text */
 
 static int g(int x, int y) { return x < 0 || x >= 40 || y < gs_top || y >= 25 ? 0 : gs_screen[y * 40 + x]; }
@@ -717,8 +810,8 @@ static void diamond(float x, float y, float rx, float ry)
 typedef struct broken_s { float x, y; uint8_t age; } broken_t;  /* where it's drawn; frames since the first crack */
 static broken_t broken[2][BROKEN];
 static int broken_n[2], broken_now;
-static float scroll_was, scrolled;      /* the level has gone this far to the left: in the last frame, */
-static int level_at;                    /* and altogether */
+static float scroll_was;
+static int level_at;                    /* the level has gone this far to the left altogether */
 
 static void rubble(float x, float y, int age)      /* x, y: its middle */
 {
@@ -1430,11 +1523,14 @@ static int giana_sisters(const scopegame_state_t *st)
         li.oy = (float)SPRITE_Y(0);
         li.part = SCOPEGAME_HERO;
         if (ptr[0] < GS_POSE_END) {
+            change.pose = ptr[0];
             giana(st, ptr[0]);
         } else {
-            magic((ptr[0] - GS_POSE_END) / 3);
+            magic(st);
         }
     }
+    li.part = SCOPEGAME_HERO;
+    changed(i && st->vic[1] <= 226 && ptr[0] >= GS_POSE_END, scrolled);
     li.part = SCOPEGAME_OTHERS;
     for (i = 3; i < 8; i++) {
         if (!SPRITE_ON(i) || ptr[i] < GS_POSE_END) {
