@@ -52,6 +52,9 @@ typedef struct scopegame_shape_s {
 
 #define SCOPEGAME_MAX 480
 
+/* The screen the next pictures are cut for: round (0, at the start), or a square as wide and high (1) */
+void scopegame_square(int on);
+
 /* The picture's shapes, or -1: no game that is known here, or not in a stage */
 int scopegame_shapes(const scopegame_state_t *st, scopegame_shape_t *out, int max);
 

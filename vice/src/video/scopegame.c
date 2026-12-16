@@ -70,14 +70,47 @@ static void add(int kind, int mask, float a, float b, float c, float d)
     }
 }
 
+static int square;              /* the screen: a square, +-EDGE, instead of the round one */
+
+void scopegame_square(int on)
+{
+    square = on;
+}
+
+static int outside(float x, float y)
+{
+    return square ? fabsf(x) > EDGE || fabsf(y) > EDGE : hypotf(x, y) > EDGE;
+}
+
+/* A stroke's part inside the square, t0 to t1 of its length: one axis */
+static int inside(float p, float d, float *t0, float *t1)
+{
+    float a, b;
+
+    if (fabsf(d) < 1e-6f) {
+        return fabsf(p) <= EDGE;
+    }
+    a = (-EDGE - p) / d;
+    b = (EDGE - p) / d;
+    *t0 = fmaxf(*t0, fminf(a, b));
+    *t1 = fminf(*t1, fmaxf(a, b));
+    return *t0 < *t1;
+}
+
 static float ux(float x) { return (x + li.ox - li.cx) * li.scale; }
 static float uy(float y) { return (li.cy - y - li.oy) * li.scale; }
 
 static void unit_line(float x1, float y1, float x2, float y2)
 {
     float dx = x2 - x1, dy = y2 - y1, a = dx * dx + dy * dy;
-    float b = x1 * dx + y1 * dy, d = b * b - a * (x1 * x1 + y1 * y1 - CUT * CUT), t0, t1;
+    float b = x1 * dx + y1 * dy, d = b * b - a * (x1 * x1 + y1 * y1 - CUT * CUT), t0 = 0.0f, t1 = 1.0f;
 
+    if (square) {
+        if (a >= 1e-10f && inside(x1, dx, &t0, &t1) && inside(y1, dy, &t0, &t1)) {
+            add(SCOPEGAME_LINE, 0xff, x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy);
+        }
+        return;
+    }
     if (a < 1e-10f || d <= 0.0f) {
         return;
     }
@@ -135,7 +168,17 @@ static void ellipse(float cx, float cy, float rx, float ry, int mask)
     for (i = 0; i <= 16; i++) {
         x[i] = ux(cx - rx * cosf(i * PI / 8.0f));
         y[i] = uy(cy - ry * sinf(i * PI / 8.0f));
-        over |= i < 16 && (mask >> (i >> 1) & 1) && hypotf(x[i], y[i]) > EDGE;
+        over |= i < 16 && (mask >> (i >> 1) & 1) && outside(x[i], y[i]);
+    }
+    if (over && square && li.part == SCOPEGAME_BACK) {  /* (the clock does this at the round edge) */
+        for (i = 0; i < 8; i++) {
+            if (outside(x[2 * i + 1], y[2 * i + 1])) {
+                mask &= ~(1 << i);
+            }
+        }
+        if (!(mask & 0xff)) {
+            return;
+        }
     }
     if (!over || li.part == SCOPEGAME_BACK) {     /* (the background may lose an octant at the edge) */
         add(SCOPEGAME_ELLIPSE, mask, ux(cx), uy(cy), rx * li.scale, ry * li.scale);
