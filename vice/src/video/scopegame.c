@@ -660,6 +660,7 @@ static int gs_top;              /* the first row of the level: above it is text 
 static int g(int x, int y) { return x < 0 || x >= 40 || y < gs_top || y >= 25 ? 0 : gs_screen[y * 40 + x]; }
 static int is_ground(int c) { return (c >= 0x3a && c <= 0x42) || (c >= 0x79 && c <= 0x7e); }
 static int is_pipe(int c)   { return c >= 0x5d && c <= 0x6b; }
+static int is_rim(int c)    { return c == 0x5d || c == 0x62 || c == 0x67; }     /* a pipe's left side */
 static int is_bridge(int c) { return c == 0x52 || c == 0x53; }
 static int is_block(int c)  { return (c >= 0x43 && c <= 0x51) || c == 0xea || c == 0xeb || c == 0xf2; }
 static int is_broken(int c) { return (c >= 0x1c && c <= 0x2f) || (c >= 0x86 && c <= 0x8e); }
@@ -818,12 +819,12 @@ static void broken_frame(void)
     }
 }
 
-/* Anything without a rule of its own (other stages), blocks laid otherwise too */
+/* Anything without a rule of its own (other stages), blocks and pipes laid otherwise too */
 static int is_other(int x, int y)
 {
     int c = g(x, y);
 
-    return !has_rule(c) || (is_block(c) && !drawn[y][x] && gs_top == 2);
+    return !has_rule(c) || ((is_block(c) || is_pipe(c)) && !drawn[y][x] && gs_top == 2);
 }
 
 /* Water: waves that roll slowly to the left, and broken ones below. Their place is the level's, so they
@@ -973,6 +974,12 @@ static void star(float x, float y, float w, float h)
     ellipse(x - w, y + h, w, h, 0x0c);
 }
 
+/* A thin pipe, three characters wide, or one of its joints */
+static int is_thin(int x, int y)
+{
+    return g(x, y) == 0x5d && g(x + 1, y) == 0x5f && g(x + 2, y) == 0x61 && g(x, y + 1) == 0x62 && g(x + 1, y + 1) == 0x64;
+}
+
 static void playfield(void)
 {
     int x, y, e, w, i, kind, next;
@@ -1083,14 +1090,21 @@ static void playfield(void)
             }
         }
     }
-    /* Pipes: 6 characters wide, the outline and a ring under the rim */
+    /* Pipes: 6 characters wide, the outline and a ring under the rim. Their characters also make towers and
+       barrels to stand on, shifted and with a cap above the first rim: those get their outline below, and rings() */
     for (x = 0; x < 40; x++) {
-        for (y = 2; y < 25 && g(x, y) != 0x5d; y++) {
-        }
-        if (y < 25) {
-            float l = x * 8.0f, r = l + 46.0f, t = y * 8.0f;
+        for (y = 2; y < 25; y++) {
+            int thin = gs_top == 2 && is_thin(x, y);
+            float l = x * 8.0f, r = l + (thin ? 23.0f : 46.0f), t = y * 8.0f;
 
+            if (g(x, y) != 0x5d || drawn[y][x] || is_pipe(g(x, y - 1))
+                || (!thin && gs_top == 2 && x < 39 && y < 24 && (g(x, y + 1) != 0x62 || g(x + 1, y + 1) != 0x63))) {
+                continue;
+            }
             for (e = y; is_pipe(g(x, e)); e++) {
+                for (i = x; i < x + (thin ? 3 : 6) && i < 40; i++) {
+                    drawn[e][i] = 1;
+                }
             }
             line(l, t, r, t);
             line(l, t, l, t + 8);
@@ -1111,9 +1125,9 @@ static void playfield(void)
             }
         }
     }
-    for (x = 1; x < 40; x++) {
+    for (x = 0; x < 40; x++) {                  /* (at the screen's edge only where a pipe begins) */
         for (y = 2; y < 25; y++) {
-            for (e = y; e < 25 && is_other(x, e) != is_other(x - 1, e); e++) {
+            for (e = y; e < 25 && is_other(x, e) != (x > 0 ? is_other(x - 1, e) : !is_rim(g(0, e)) && is_other(0, e)); e++) {
             }
             if (e > y) {
                 line(x * 8, y * 8, x * 8, e * 8);
@@ -1195,6 +1209,52 @@ static void plants(void)
                 dim_line(X, Y + 8, 32, 0);
                 dim_line(X + 11.5f, Y + 8, 0, 16);
                 dim_line(X + 20.5f, Y + 8, 0, 16);
+            }
+        }
+    }
+}
+
+/* The joints of thin pipes; towers and barrels of the pipes' characters: the rims of their rings, and the edges
+   of a ring in front of a wider one */
+static int is_right(int x, int y) { int c = g(x, y); return c == 0x61 || c == 0x66 || c == 0x6b; }
+
+static void rings(void)
+{
+    int x, y, e;
+
+    for (y = 2; y < 25; y++) {
+        for (x = 0; x < 40; x++) {
+            int c = g(x, y), d = g(x + 1, y);
+
+            if (is_thin(x, y) && is_pipe(g(x, y - 1))) {        /* a thin pipe's joint: a collar */
+                dim_line(x * 8 + 2, y * 8, 19, 0);
+                dim_line(x * 8 + 2, y * 8 + 6, 19, 0);
+                dim_line(x * 8 + 2, y * 8, 0, 6);
+                dim_line(x * 8 + 21, y * 8, 0, 6);
+            }
+            if (!is_pipe(c) || drawn[y][x]) {
+                continue;
+            }
+            if (c == 0x5d && is_pipe(g(x, y - 1))) {
+                if (is_rim(d)) {                        /* behind the one in front */
+                    dim_line(x * 8, y * 8, 8, 0);
+                    dim_line(x * 8 + 40, y * 8, 8, 0);
+                } else {
+                    for (e = x + 1; e < 39 && is_pipe(g(e, y)) && g(e, y) != 0x61; e++) {
+                    }
+                    dim_line(x * 8, y * 8, (e + 1 - x) * 8, 0);
+                }
+            }
+            if (is_rim(c) && is_right(x - 1, y) && !(is_rim(g(x, y - 1)) && is_right(x - 1, y - 1))) {  /* side by side */
+                for (e = y + 1; e < 25 && is_rim(g(x, e)) && is_right(x - 1, e); e++) {
+                }
+                line(x * 8, y * 8, x * 8, e * 8);
+            }
+            if (is_rim(c) && is_rim(d) && !(is_rim(g(x, y - 1)) && is_rim(g(x + 1, y - 1)))) {
+                for (e = y + 1; e < 25 && is_rim(g(x, e)) && is_rim(g(x + 1, e)); e++) {
+                }
+                dim_line(x * 8 + 8, y * 8, 0, (e - y) * 8);
+                dim_line(x * 8 + 40, y * 8, 0, (e - y) * 8);
             }
         }
     }
@@ -1399,6 +1459,7 @@ static int giana_sisters(const scopegame_state_t *st)
     li.part = SCOPEGAME_FIELD;
     playfield();
     li.part = SCOPEGAME_BACK;
+    rings();
     stones();
     plants();
     li.ox = (float)(st->sky & 7);
