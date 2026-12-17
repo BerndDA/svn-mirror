@@ -53,7 +53,10 @@ static struct {
     int n, max, part;
     float ox, oy;               /* where the part being drawn is */
     float cx, cy, scale;        /* the view's middle, picture units per pixel */
+    float floor;                /* nothing below it (picture units): the C64's lower border hides it */
 } li;
+
+#define NO_FLOOR (-1e9f)
 
 static void add(int kind, int mask, float a, float b, float c, float d)
 {
@@ -79,7 +82,7 @@ void scopegame_square(int on)
 
 static int outside(float x, float y)
 {
-    return square ? fabsf(x) > EDGE || fabsf(y) > EDGE : hypotf(x, y) > EDGE;
+    return y < li.floor || (square ? fabsf(x) > EDGE || fabsf(y) > EDGE : hypotf(x, y) > EDGE);
 }
 
 /* A stroke's part inside the square, t0 to t1 of its length: one axis */
@@ -100,11 +103,31 @@ static int inside(float p, float d, float *t0, float *t1)
 static float ux(float x) { return (x + li.ox - li.cx) * li.scale; }
 static float uy(float y) { return (li.cy - y - li.oy) * li.scale; }
 
+/* A stroke's part above the floor, t0 to t1 of its length */
+static int above(float y, float dy, float *t0, float *t1)
+{
+    float t;
+
+    if (fabsf(dy) < 1e-6f) {
+        return y >= li.floor;
+    }
+    t = (li.floor - y) / dy;
+    if (dy > 0.0f) {
+        *t0 = fmaxf(*t0, t);
+    } else {
+        *t1 = fminf(*t1, t);
+    }
+    return *t0 < *t1;
+}
+
 static void unit_line(float x1, float y1, float x2, float y2)
 {
     float dx = x2 - x1, dy = y2 - y1, a = dx * dx + dy * dy;
     float b = x1 * dx + y1 * dy, d = b * b - a * (x1 * x1 + y1 * y1 - CUT * CUT), t0 = 0.0f, t1 = 1.0f;
 
+    if (!above(y1, dy, &t0, &t1)) {
+        return;
+    }
     if (square) {
         if (a >= 1e-10f && inside(x1, dx, &t0, &t1) && inside(y1, dy, &t0, &t1)) {
             add(SCOPEGAME_LINE, 0xff, x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy);
@@ -114,10 +137,8 @@ static void unit_line(float x1, float y1, float x2, float y2)
     if (a < 1e-10f || d <= 0.0f) {
         return;
     }
-    t0 = (-b - sqrtf(d)) / a;
-    t1 = (-b + sqrtf(d)) / a;
-    t0 = t0 < 0.0f ? 0.0f : t0;
-    t1 = t1 > 1.0f ? 1.0f : t1;
+    t0 = fmaxf(t0, (-b - sqrtf(d)) / a);
+    t1 = fminf(t1, (-b + sqrtf(d)) / a);
     if (t0 < t1) {
         add(SCOPEGAME_LINE, 0xff, x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy);
     }
@@ -1561,7 +1582,9 @@ static int giana_sisters(const scopegame_state_t *st)
         hero_x = SPRITE_X(0) + 12.0f;
     }
     li.cx = hero_x + AHEAD;
-    if (i && st->vic[1] <= 226) {               /* (below: she fell) */
+    /* In a hole she falls on below the ground, hops up and sinks, until the lower border (pixel line 200) hides her */
+    li.floor = (li.cy - 200.0f) * li.scale;
+    if (i && SPRITE_Y(0) < 200) {
         li.ox = (float)SPRITE_X(0);
         li.oy = (float)SPRITE_Y(0);
         li.part = SCOPEGAME_HERO;
@@ -1573,7 +1596,8 @@ static int giana_sisters(const scopegame_state_t *st)
         }
     }
     li.part = SCOPEGAME_HERO;
-    changed(i && st->vic[1] <= 226 && ptr[0] >= GS_POSE_END, scrolled);
+    changed(i && SPRITE_Y(0) < 200 && ptr[0] >= GS_POSE_END, scrolled);
+    li.floor = NO_FLOOR;
     li.part = SCOPEGAME_OTHERS;
     for (i = 3; i < 8; i++) {
         if (!SPRITE_ON(i) || ptr[i] < GS_POSE_END) {
@@ -1611,6 +1635,7 @@ int scopegame_shapes(const scopegame_state_t *st, scopegame_shape_t *out, int ma
     li.s = out;
     li.n = 0;
     li.max = max;
+    li.floor = NO_FLOOR;
     if (!giana_sisters(st)) {
         broken_n[broken_now] = 0;
         return -1;
