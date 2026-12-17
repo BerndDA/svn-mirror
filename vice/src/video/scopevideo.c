@@ -134,7 +134,7 @@ static int quit;
 
 /* Settings; the thread reads them under the lock */
 static int sv_mode = MODE_LINES;
-static int sv_phase = -34;      /* 1/10 degree the beam is ahead of its step */
+static int sv_phase = -12;      /* 1/10 degree the beam is ahead of its step */
 static int sv_delay = 40;       /* ms */
 static int sv_gamma = 160;      /* 1/100 */
 static int sv_contrast = 1;     /* automatic */
@@ -852,7 +852,7 @@ static int set_address(const char *val, void *param)
 static const resource_int_t resources_int[] = {
     { "ScopeVideoMode", MODE_LINES, RES_EVENT_NO, NULL,
       &sv_mode, set_mode, NULL },
-    { "ScopeVideoPhase", -34, RES_EVENT_NO, NULL,
+    { "ScopeVideoPhase", -12, RES_EVENT_NO, NULL,
       &sv_phase, set_phase, NULL },
     { "ScopeVideoDelay", 40, RES_EVENT_NO, NULL,
       &sv_delay, set_delay, NULL },
@@ -895,7 +895,7 @@ static const cmdline_option_t cmdline_options[] =
       "<IP>", "IP address of the oscilloscope clock (default: found by a broadcast)" },
     { "-scopevideophase", SET_RESOURCE, CMDLINE_ATTRIB_NEED_ARGS,
       NULL, NULL, "ScopeVideoPhase", NULL,
-      "<1/10 degrees>", "Phase of the oscilloscope clock's beam (-450 - 450, default -34)" },
+      "<1/10 degrees>", "Phase of the oscilloscope clock's beam (-450 - 450, default -12)" },
     { "-scopevideodelay", SET_RESOURCE, CMDLINE_ATTRIB_NEED_ARGS,
       NULL, NULL, "ScopeVideoDelay", NULL,
       "<ms>", "Delay of the picture on the oscilloscope clock (10 - 150, default 40)" },
