@@ -684,7 +684,7 @@ static void *scopevideo_thread(void *arg)
 
                     inet_ntop(AF_INET, &from.sin_addr, a, sizeof a);
                     log_message(sv_log, is_open ? "The clock at %s shows the picture"
-                                                : "The clock is at %s: choose VIDEO in its menu", a);
+                                                : "The clock is at %s, in another scene: it switches to VIDEO", a);
                     told = 1;
                 }
                 clock_addr = from;
