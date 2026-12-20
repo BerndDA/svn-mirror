@@ -809,6 +809,30 @@ static void owl(void)
     PATH(8, 16, 12, 15, 16, 16);
 }
 
+/* The piranha that jumps out of the water, seen from the front: a round body, the mouth down its middle full of
+   teeth, an eye on the right, a forked tail. $B5 open, $B6 shut on the way up; $B7, $B8 the same upside down on
+   the way down. Points as the owl's, y as on the way up */
+static void piranha(int ptr)
+{
+    static const float tail[] = { 10, 17.2f, 4.6f, 20.6f, 9.6f, 20.6f, 12, 18.8f, 14.4f, 20.6f, 19.4f, 20.6f, 14, 17.2f };
+    static const float shut[] = { 12, 0.4f, 13.6f, 1.8f, 10.4f, 3.6f, 13.6f, 5.4f, 10.4f, 7.2f, 13.6f, 9, 12, 11.4f };
+    static const float jaws[] = { 5, 4.2f, 5.8f, 0.6f, 8.6f, 4.4f, 9, 6.2f, 10.4f, 7, 10.6f, 8.8f, 12, 11.6f,
+                                  13.4f, 8.8f, 13.6f, 7, 15, 6.2f, 15.4f, 4.4f, 18.2f, 0.6f, 19, 4.2f };
+    const float *p[2] = { tail, ptr & 1 ? jaws : shut };
+    int n[2] = { 7, ptr & 1 ? 13 : 7 }, down = ptr >= 0xb7, i, j;
+    float q[26];
+
+    for (j = 0; j < 2; j++) {
+        for (i = 0; i < 2 * n[j]; i++) {
+            q[i] = i & 1 && down ? 21.0f - p[j][i] : p[j][i];
+        }
+        path(q, n[j]);
+    }
+    /* the body: open at the top for the jaws (the octants 1 and 2 are the upper middle ones) */
+    ellipse(12, down ? 11.6f : 9.4f, 10, 8.4f, ptr & 1 ? (down ? 0x9f : 0xf9) : 0xff);
+    ellipse(17.2f, down ? 11.4f : 9.6f, 1.4f, 1.1f, 0xff);     /* the eye */
+}
+
 /* The screen's characters */
 static const uint8_t *gs_screen, *gs_glyphs;
 static float scrolled;          /* the level has gone this far to the left in the last frame */
@@ -1613,6 +1637,8 @@ static int giana_sisters(const scopegame_state_t *st)
         li.oy = (float)y;
         if (ptr[i] == 0x92 || ptr[i] == 0x93) {
             owl();
+        } else if (ptr[i] >= 0xb5 && ptr[i] <= 0xb8) {
+            piranha(ptr[i]);
         } else {
             enemy(st, ptr[i], st->vic[0x1c] >> i & 1, st->vic[0x27 + i] & 15);
         }
