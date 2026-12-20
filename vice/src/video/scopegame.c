@@ -809,28 +809,33 @@ static void owl(void)
     PATH(8, 16, 12, 15, 16, 16);
 }
 
-/* The piranha that jumps out of the water, seen from the front: a round body, the mouth down its middle full of
-   teeth, an eye on the right, a forked tail. $B5 open, $B6 shut on the way up; $B7, $B8 the same upside down on
-   the way down. Points as the owl's, y as on the way up */
+/* The jaws and fork of the tail share the vertical axis of the jump.
+   $B5/$B6 snap on the way up; $B7/$B8 reflect the whole drawing on the dive. */
 static void piranha(int ptr)
 {
-    static const float tail[] = { 10, 17.2f, 4.6f, 20.6f, 9.6f, 20.6f, 12, 18.8f, 14.4f, 20.6f, 19.4f, 20.6f, 14, 17.2f };
-    static const float shut[] = { 12, 0.4f, 13.6f, 1.8f, 10.4f, 3.6f, 13.6f, 5.4f, 10.4f, 7.2f, 13.6f, 9, 12, 11.4f };
-    static const float jaws[] = { 5, 4.2f, 5.8f, 0.6f, 8.6f, 4.4f, 9, 6.2f, 10.4f, 7, 10.6f, 8.8f, 12, 11.6f,
-                                  13.4f, 8.8f, 13.6f, 7, 15, 6.2f, 15.4f, 4.4f, 18.2f, 0.6f, 19, 4.2f };
-    const float *p[2] = { tail, ptr & 1 ? jaws : shut };
-    int n[2] = { 7, ptr & 1 ? 13 : 7 }, down = ptr >= 0xb7, i, j;
-    float q[26];
-
-    for (j = 0; j < 2; j++) {
-        for (i = 0; i < 2 * n[j]; i++) {
-            q[i] = i & 1 && down ? 21.0f - p[j][i] : p[j][i];
+    const int open = ptr & 1, down = ptr >= 0xb7;
+    float back[] = { 3,8, 0.7f,9, 4.2f,12.8f, 3.7f,14, 7.3f,13.8f, 10.4f,16.3f,
+                     open ? 5.2f : 6.7f,20.6f, 12,18.3f, open ? 18.8f : 17.3f,20.6f,
+                     13.6f,16.3f, 18.36f,12.95f };
+    static const float bite[] = { 5.64f,3.76f, 7.8f,0.5f, 8.7f,3.5f, 10.8f,3.1f, 9.9f,5.1f,
+                                  12,8.3f, 15,4.1f, 16.4f,0.5f, 18.36f,3.76f };
+    static const float muzzle[] = { 5.64f,3.76f, 9,1.1f, 12,0.4f, 15.4f,1.2f, 18.36f,3.76f };
+    static const float grin[] = { 12,0.4f, 11,2.9f, 13.2f,3.5f, 11.2f,5, 12,8.3f };
+    static const float flipper[] = { 10.4f,9.6f, 6.6f,11, 9.1f,13.2f, 11,12.5f };
+    const float *paths[] = { back, open ? bite : muzzle, flipper, grin };
+    const int count[] = { sizeof back / sizeof *back, open ? sizeof bite / sizeof *bite : sizeof muzzle / sizeof *muzzle,
+                          sizeof flipper / sizeof *flipper, sizeof grin / sizeof *grin };
+    int j, i;
+    for (j = 0; j < (open ? 3 : 4); j++) {
+        for (i = 2; i < count[j]; i += 2) {
+            const float *v = paths[j] + i - 2;
+            line(v[0], down ? 21-v[1] : v[1], v[2], down ? 21-v[3] : v[3]);
         }
-        path(q, n[j]);
     }
-    /* the body: open at the top for the jaws (the octants 1 and 2 are the upper middle ones) */
-    ellipse(12, down ? 11.6f : 9.4f, 10, 8.4f, ptr & 1 ? (down ? 0x9f : 0xf9) : 0xff);
-    ellipse(17.2f, down ? 11.4f : 9.6f, 1.4f, 1.1f, 0xff);     /* the eye */
+    ellipse(12, down ? 13 : 8, 9, 6, down ? 0x90 : 0x09);
+    ellipse(12, down ? 13 : 8, 9, 7, down ? 0x08 : 0x10);
+    ellipse(16.5f, down ? 12.9f : 8.1f, 2.1f, 2, 0xff);
+    line(16.4f, down ? 14 : 7, 16.4f, down ? 13 : 8);
 }
 
 /* The screen's characters */
