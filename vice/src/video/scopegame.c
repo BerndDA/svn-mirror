@@ -244,7 +244,7 @@ static void despeckle(int8_t px[N][N], int min)
     int round, i, j, k, c;
 
     for (round = 0; round < 40; round++) {
-        uint8_t seen[N][N];
+        static uint8_t seen[N][N];
         int bn = 0, bto = -1;
 
         memset(seen, 0, sizeof seen);
@@ -442,7 +442,7 @@ static void enemy(const scopegame_state_t *st, int ptr, int multi, int colour)
     const uint8_t *d = st->mem + ptr * 64;
     uint32_t key = 2166136261u;
     struct kept_s *k = NULL, *old = kept;
-    int8_t px[N][N];
+    static int8_t px[N][N];     /* static, as the other pixel buffers: the clock's stack is 4 KB, its interrupts' included */
     int i;
 
     for (i = 0; i < 63; i++) {
@@ -522,21 +522,21 @@ typedef struct foot_s { float x, a, b, ya, yb; } foot_t;
 static int find_feet(int8_t px[N][N], foot_t *feet, int max)
 {
     static const float ground = 22.4f, lift = 1.2f; /* a lifted foot counts more: at this size it would hardly show */
-    uint8_t seen[N][N];
+    static uint8_t seen[N][N], qx[N * 7], qy[N * 7];    /* static: see enemy() */
     int n = 0, x, y, i, j, u, v;
 
     memset(seen, 0, sizeof seen);
     for (y = 17; y < N; y++) {
         for (x = 0; x < N; x++) {
-            int qx[N * 7], qy[N * 7], c = 1, x0 = x, x1 = x, low = y;
+            int c = 1, x0 = x, x1 = x, low = y;
             float mx = 0.0f, my = 0.0f, vx = 0.0f, xy = 0.0f, t, a, b, l, top;
             foot_t f;
 
             if (px[y][x] != WHITE || seen[y][x]) {
                 continue;
             }
-            qx[0] = x;
-            qy[0] = y;
+            qx[0] = (uint8_t)x;
+            qy[0] = (uint8_t)y;
             seen[y][x] = 1;
             for (i = 0; i < c; i++) {
                 for (v = -1; v < 2; v++) {
@@ -545,8 +545,8 @@ static int find_feet(int8_t px[N][N], foot_t *feet, int max)
 
                         if (X >= 0 && X < N && Y >= 17 && Y < N && px[Y][X] == WHITE && !seen[Y][X]) {
                             seen[Y][X] = 1;
-                            qx[c] = X;
-                            qy[c++] = Y;
+                            qx[c] = (uint8_t)X;
+                            qy[c++] = (uint8_t)Y;
                         }
                     }
                 }
@@ -657,7 +657,7 @@ static void punk(int8_t px[N][N], float c, float m)
    and a stretched arm are measured in the pose */
 static void giana(const scopegame_state_t *st, int ptr)
 {
-    int8_t px[N][N];
+    static int8_t px[N][N];     /* static: see enemy() */
     box_t hair, eye, skirt;
     foot_t feet[3];
     float c, m, b, mid, hem;
