@@ -616,6 +616,7 @@ static void arms(int8_t px[N][N], float c, float mid, float m)
 
 /* After the first item the game swaps her sprites: wild hair in spikes, no
    bow, a shirt instead of the skirt. Here c is the head's middle, m forward */
+static int maria;                /* it's her sister's turn: only the colours differ in the game, so here her hair does */
 static float hair_out = 1.0f;    /* how far it stands out: it shoots out as she changes */
 
 static void punk(int8_t px[N][N], float c, float m)
@@ -625,17 +626,23 @@ static void punk(int8_t px[N][N], float c, float m)
         { -1.8f, 2.0f }, { -5.0f, -0.8f }, { -5.4f, 3.2f }, { -10.2f, 2.2f }, { -8.0f, 6.0f }, { -12.2f, 7.2f },
         { -8.8f, 9.4f }, { -12.2f, 12.0f }, { -8.4f, 12.4f }, { -10.4f, 16.4f }, { -5.0f, 13.4f }
     };
+    static const float mohawk[][2] = {          /* Maria's */
+        { 5.8f, 5.4f }, { 8.6f, 0.2f }, { 3.6f, 3.9f }, { 4.2f, -4.4f }, { 0.2f, 3.4f }, { -2.2f, -5.6f },
+        { -3.4f, 4.0f }, { -8.2f, -2.8f }, { -6.0f, 5.6f }, { -12.0f, 2.6f }, { -7.4f, 8.4f }
+    };
+    const float (*h)[2] = maria ? mohawk : hair;
+    const int hn = (int)(maria ? sizeof mohawk / sizeof mohawk[0] : sizeof hair / sizeof hair[0]);
     const float waist = 17.6f;
     box_t top = find(px, RED, 14, 18);
     foot_t feet[3];
     float mid = top.n ? (top.x0 + top.x1) / 2.0f : c;
     int i, n;
 
-    for (i = 1; i < (int)(sizeof hair / sizeof hair[0]); i++) {
-        line(c + hair[i - 1][0] * m * hair_out, 8.0f + (hair[i - 1][1] - 8.0f) * hair_out,
-             c + hair[i][0] * m * hair_out, 8.0f + (hair[i][1] - 8.0f) * hair_out);
+    for (i = 1; i < hn; i++) {
+        line(c + h[i - 1][0] * m * hair_out, 8.0f + (h[i - 1][1] - 8.0f) * hair_out,
+             c + h[i][0] * m * hair_out, 8.0f + (h[i][1] - 8.0f) * hair_out);
     }
-    ellipse(c, 8.6f, 7.4f, 5.2f, m > 0.0f ? 0x30 : 0xc0);   /* the face, the fringe, the eye */
+    ellipse(c, 8.6f, 7.4f, 5.2f, maria ? 0xff : m > 0.0f ? 0x30 : 0xc0);   /* the face, the fringe, the eye */
     PATH(c - 2.5f * m, 13.4f, c + 0.5f * m, 8, c + 6.6f * m, 6.6f);
     ellipse(c + 4 * m, 9.4f, 0.9f, 1.5f, 0xff);
     PATH(mid - 2.4f, 13.8f, mid - 3.6f, waist, mid + 3.6f, waist, mid + 2.4f, 13.8f);
@@ -684,12 +691,18 @@ static void giana(const scopegame_state_t *st, int ptr)
 
     ellipse(c, 8.6f, 7.4f, 5.2f, 0xff);
     b = front ? c : c - 1.5f * m;               /* the bow: two loops and a knot */
-    PATH(b - 1, 2.6f, b - 5.5f, 0.3f, b - 5.5f, 4.4f, b - 1, 2.6f);
-    PATH(b + 1, 2.6f, b + 5.5f, 0.3f, b + 5.5f, 4.4f, b + 1, 2.6f);
-    line(b - 1, 2.6f, b + 1, 2.6f);
+    if (!maria) {
+        PATH(b - 1, 2.6f, b - 5.5f, 0.3f, b - 5.5f, 4.4f, b - 1, 2.6f);
+        PATH(b + 1, 2.6f, b + 5.5f, 0.3f, b + 5.5f, 4.4f, b + 1, 2.6f);
+        line(b - 1, 2.6f, b + 1, 2.6f);
+    }
     for (d = -1; d < 2; d += 2) {               /* her hair, down to the shoulders */
         if (front || d == -m) {
-            PATH(c + 7.3f * d, 8, c + 8.8f * d, 14, c + 4.6f * d, 12.8f);
+            if (maria) {                        /* no bow, but pigtails that stand out */
+                PATH(c + 6.4f * d, 6, c + 9.6f * d, 2.6f, c + 13.2f * d, 4.6f, c + 13.6f * d, 10.6f, c + 10.8f * d, 7.6f, c + 6.4f * d, 6);
+            } else {
+                PATH(c + 7.3f * d, 8, c + 8.8f * d, 14, c + 4.6f * d, 12.8f);
+            }
         }
     }
     if (front) {
@@ -1617,6 +1630,7 @@ static int giana_sisters(const scopegame_state_t *st)
         return 1;
     }
     gs_top = 2;
+    maria = st->mem[GS_SCREEN + 2] == 'M' - 64;     /* the status line begins with GIANA or MARIA */
     li.scale = SCALE;
     li.cy = 176.0f + GROUND_Y / SCALE;
 #define SPRITE_ON(i) (st->vic[0x15] >> (i) & 1)
