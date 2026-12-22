@@ -46,6 +46,7 @@ libvideo_a_SOURCES = \
 	renderscale2x.c \
 	renderscale2x.h \
 	scopegame.c \
+	scopegame-atlas.h \
 	scopevideo.c \
 	video-canvas.c \
 	video-canvas.h \

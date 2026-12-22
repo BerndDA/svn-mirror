@@ -412,7 +412,30 @@ static void trace(int8_t px[N][N], float eps)
     }
 }
 
-/* Any other sprite, traced */
+#include "scopegame-atlas.h"
+
+/* A pointer can be reused with different pixels or a different VIC-II mode. */
+static int draw_art(int ptr, int multi, uint32_t hash)
+{
+    unsigned i, j;
+    for (i = 0; i < sizeof art_poses / sizeof art_poses[0]; i++) {
+        if (art_poses[i].hash != hash || art_poses[i].ptr != ptr || art_poses[i].multi != multi) {
+            continue;
+        }
+        for (j = art_poses[i].first; j < (unsigned)art_poses[i].first + art_poses[i].n; j++) {
+            float a = art_strokes[j].a / 1024.0f, b = art_strokes[j].b / 1024.0f;
+            float c = art_strokes[j].c / 1024.0f, d = art_strokes[j].d / 1024.0f;
+            if (art_strokes[j].mask) {
+                ellipse(a, b, c, d, art_strokes[j].mask);
+            } else {
+                line(a, b, c, d);
+            }
+        }
+        return 1;
+    }
+    return 0;
+}
+
 static void enemy(const scopegame_state_t *st, int ptr, int multi, int colour)
 {
     static uint32_t now;
@@ -424,6 +447,9 @@ static void enemy(const scopegame_state_t *st, int ptr, int multi, int colour)
 
     for (i = 0; i < 63; i++) {
         key = (key ^ d[i]) * 16777619u;
+    }
+    if (draw_art(ptr, multi, key)) {
+        return;
     }
     key = (key ^ (uint32_t)(colour << 1 | multi)) * 16777619u;
     for (i = 0; i < KEPT && k == NULL; i++) {
@@ -797,16 +823,6 @@ static void changed(int in_cloud, float scroll)
         star_points(change.burst);
         change.burst = change.burst < BURST ? change.burst + 1 : 0;
     }
-}
-
-static void owl(void)
-{
-    ellipse(12, 12, 10, 7.5f, 0xf9);            /* open at the top, between the horns */
-    PATH(3.2f, 8.2f, 0.5f, 1, 8, 5, 16, 5, 23.5f, 1, 20.8f, 8.2f);
-    PATH(5, 8.6f, 12, 12, 19, 8.6f);
-    ellipse(7.8f, 12.4f, 1.5f, 1.5f, 0xff);
-    ellipse(16.2f, 12.4f, 1.5f, 1.5f, 0xff);
-    PATH(8, 16, 12, 15, 16, 16);
 }
 
 /* The jaws and fork of the tail share the vertical axis of the jump.
@@ -1640,9 +1656,7 @@ static int giana_sisters(const scopegame_state_t *st)
         }
         li.ox = (float)x;
         li.oy = (float)y;
-        if (ptr[i] == 0x92 || ptr[i] == 0x93) {
-            owl();
-        } else if (ptr[i] >= 0xb5 && ptr[i] <= 0xb8) {
+        if (ptr[i] >= 0xb5 && ptr[i] <= 0xb8) {
             piranha(ptr[i]);
         } else {
             enemy(st, ptr[i], st->vic[0x1c] >> i & 1, st->vic[0x27 + i] & 15);
